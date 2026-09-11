@@ -1,0 +1,352 @@
+import time
+import math
+import platform
+import resource
+import sinter
+import numpy as np
+import matplotlib.pyplot as plt
+from ldpc import mod2
+from scipy.sparse import csr_matrix
+from scipy.optimize import curve_fit
+
+
+def peak_rss_gb():
+    """
+    Peak resident set size (real OS memory, including numpy/scipy C buffers) of this process
+    since it started, in GB. Replaces tracemalloc, which was never start()-ed and in any case
+    only tracks Python-heap allocations, not the numpy/scipy C buffers this code mostly uses.
+
+    ru_maxrss is reported in bytes on macOS but kilobytes on Linux (POSIX leaves the unit
+    unspecified), hence the platform check. It's a high-water mark that never decreases within
+    a process, so comparing it before/after a block shows whether that block pushed the
+    process's overall peak higher - not how much memory the block itself used.
+
+    RETURN
+        peakRssGb (float): peak RSS in GB
+    """
+    maxrss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    unit = 1024 if platform.system() == "Linux" else 1
+    return maxrss * unit / 1024**3
+
+
+def simulate_decoding(distance: int, probability: float, runs: int, code, decoder, logger):
+    """
+    PARAMETERS
+        distance (int): 
+        probability (float): error probability
+        runs (int): number of error-syndrome-corrections rounds
+        code (Code): quantum error correciton code
+        decoder (Decoder): decoder
+    RETURNS 
+        distance (int): distance
+        probability (int): error probability
+        runs (int): number of runs 
+        invalid (int): number of invalid corrections
+        failures (int): count of logical failures
+    """
+    logger.info("-" * 60)
+    logger.info(f"""Simulations parameters:
+        \tdistance = {distance}
+        \tprobability = {probability}
+        \truns = {runs}""")
+    logger.info("-" * 60)
+
+    H = csr_matrix(code.H)
+    N = csr_matrix(mod2.kernel(code.complex.differential(code.qLevel).morphism.transpose()))
+    dimQ1 = code.complex.chain(code.qLevel).dimension
+
+
+    # draw errors
+    startTimes = time.perf_counter()
+    startPeakRss = peak_rss_gb()
+
+    total = dimQ1 * runs
+    if total == 0 or probability <= 0:
+        errors = csr_matrix((runs, dimQ1), dtype=np.uint8)
+    elif probability >= 1:
+        errors = csr_matrix(np.ones((runs, dimQ1), dtype=np.uint8))
+    else:
+        indexDtype = np.int32 if total < np.iinfo(np.int32).max else np.int64
+        rowChunks = []
+        colChunks = []
+        cursor = -1
+        batch = max(int(total * probability * 1.05), 64)
+        while cursor < total - 1:
+            gaps = np.random.geometric(probability, size=batch)
+            candidates = cursor + np.cumsum(gaps)
+            inRange = candidates < total
+            positions = candidates[inRange].astype(indexDtype)
+            rows, cols = np.divmod(positions, dimQ1)
+            rowChunks.append(rows)
+            colChunks.append(cols)
+            if inRange.all():
+                cursor = candidates[-1]
+                batch *= 2
+            else:
+                break
+
+        rows = np.concatenate(rowChunks) if rowChunks else np.array([], dtype=indexDtype)
+        cols = np.concatenate(colChunks) if colChunks else np.array([], dtype=indexDtype)
+        del rowChunks, colChunks
+        data = np.ones(rows.size, dtype=np.uint8)
+
+        # cursor + cumsum(gaps) is strictly increasing, so rows/cols come out already
+        # sorted with no duplicates - build the CSR structure directly instead of
+        # going through coo_matrix, which would re-sort/dedupe everything a second time.
+        indptr = np.zeros(runs + 1, dtype=indexDtype)
+        indptr[1:] = np.cumsum(np.bincount(rows, minlength=runs))
+        errors = csr_matrix((data, cols, indptr), shape=(runs, dimQ1))
+
+    runtime = time.perf_counter() - startTimes
+    endPeakRss = peak_rss_gb()
+    logger.info(f"Drawing errors finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
+
+    # compute syndrome
+    start = time.perf_counter()
+    startPeakRss = peak_rss_gb()
+
+    syndromes = errors @ H.T
+    syndromes.data %= 2
+    syndromes.eliminate_zeros()
+    runtime = time.perf_counter() - start
+
+    endPeakRss = peak_rss_gb()
+    logger.info(f"Syndrome calculation finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
+
+    # compute correction
+    start = time.perf_counter()
+    startPeakRss = peak_rss_gb()
+    corrections = csr_matrix(decoder.decode(syndromes))
+    runtime = time.perf_counter() - start
+    endPeakRss = peak_rss_gb()
+    logger.info(f"Correction calculation finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
+
+    # check correction
+    start = time.perf_counter()
+    startPeakRss = peak_rss_gb()
+
+    difference = corrections - errors
+    difference.data %= 2
+    difference.eliminate_zeros()
+
+    # check syndromes
+    differenceSyndrome = difference @ H.T
+    differenceSyndrome.data %= 2
+    differenceSyndrome.eliminate_zeros()
+    invalids = (differenceSyndrome.getnnz(axis=1) > 0).sum()
+
+    # check error correcion class
+    coset = difference @ N.T
+    coset.data %= 2
+    coset.eliminate_zeros()
+    failures = (coset.getnnz(axis=1) > 0).sum()
+
+    runtime = time.perf_counter() - start
+    endPeakRss = peak_rss_gb()
+    logger.info(f"Checking correction finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
+
+    return distance, probability, runs, invalids, failures
+
+
+def threshold_plot_scan(probabilities: list[float], distances: list[int], failures: list[float], runs: list[int], title: str):
+    """
+    Plots the threshold plot:
+
+    PARAMETERS 
+        probabilities (list[int]): error probability, shape (n,)
+        distances (list[int]): distance, shape (n,)
+        failure (list[float]): number of logical failures, shape (n,)
+        runs (list[int]): number of runs, shape (n,)
+            (probabilities[i], distances[i]) is a unique tuple of the threshold plot, no other point with the same 
+            variables should exist
+            (probabilities[i], distances[i], failures[i], runs[i]) belongs together
+        title (str): title of the plot
+    """
+    plt.rcParams.update({
+        "text.usetex": False,  # matplotlib's own mathtext -- no system LaTeX install required
+    })
+
+    fig, ax0 = plt.subplots()
+
+    stats = [
+        sinter.TaskStats(
+            strong_id=f"d{d}_p{p}",
+            decoder="decoder",
+            json_metadata={"p": p, "d": d},
+            shots=n,
+            errors=f,
+        ) for p, d, f, n in zip(probabilities, distances, failures, runs)
+    ]
+
+    def group_func(stat):
+        d = stat.json_metadata["d"]
+        label = rf"$d = {d}$"
+        return {"label": label, "sort": d}
+
+    def x_func(stat):
+        return stat.json_metadata["p"]
+
+    sinter.plot_error_rate(
+        ax=ax0,
+        stats=stats,
+        x_func=x_func,
+        group_func=group_func,
+    )
+
+    ax0.set_title(title)
+    ax0.set_xlabel(r"$p$")
+    ax0.set_ylabel(r"$p_f$")
+    ax0.set_yscale('log')
+    ax0.set_xscale('log')
+    ax0.legend()
+
+    return fig
+
+
+def fit_curves(probabilities: list[float], distances: list[int], failureRate: list[float]): 
+    """
+    Fit curve parameters. 
+
+    PARAMETERS
+        probabilities (list[float]): list of error probabilites, shape (n,)
+        distances (list[int]): list of distances shape (n,)
+        failureRate (list[float]): logical error rate (n,)
+    RETURNS
+        pFail (func): fit function 
+        popt (array[float]): fit vlaues
+        pcov (array[array[float]]): fit valus covariance
+    """
+    def pFail(var, A, B, C, pT, nu):
+        p, d = var
+        x = (p - pT) * d**(1/nu) 
+        return A + B * x + C * x**2 
+
+    popt, pcov = curve_fit(pFail, (probabilities, distances), failureRate, maxfev=int(10e6))
+
+    return pFail, popt, pcov
+
+
+def format(x, xErr):
+    """
+    Format x ± xErr as '(x ± xErr) × 10^exp'.
+    
+    PARAMETERS
+        x (float): value
+        xErr (float): its error
+    RETURNS 
+        str: (x ± xErr) × 10^exp
+    """
+    if xErr <= 0:
+        raise ValueError("xErr must be positive")
+    if x == 0:
+        raise ValueError("x must be nonzero")
+
+    exponent = math.floor(math.log10(abs(x)))
+    scale = 10 ** exponent
+
+    xS = x / scale
+    xErrS = xErr / scale
+
+    sig_figs = 1
+    err_exp = math.floor(math.log10(abs(xErrS)))
+    decimals = max(sig_figs - 1 - err_exp, 0)
+
+    xStr = f"{round(xS, decimals):.{decimals}f}"
+    xErrStr = f"{round(xErrS, decimals):.{decimals}f}"
+
+    return f"({xStr} \\pm {xErrStr}) \\times 10^{{{exponent}}}"
+
+
+def threshold_plot_detail(probabilities: list[float], distances: list[int], failures: list[float], runs: list[int]):
+    """
+    A threshold plot with two subfigure, one showing the zoomed in data, and the second the quality of the fit. 
+
+    PARAMETERS 
+        probabilities (list[int]): error probability, shape (n,)
+        distances (list[int]): distance, shape (n,)
+        failure (list[float]): number of logical failures, shape (n,)
+        runs (list[int]): number of runs, shape (n,)
+            (probabilities[i], distances[i]) is a unique tuple of the threshold plot, no other point with the same 
+            variables should exist
+            (probabilities[i], distances[i], failures[i], runs[i]) belongs together
+    """
+    plt.rcParams.update({
+        "text.usetex": False,  # matplotlib's own mathtext -- no system LaTeX install required
+    })
+
+    fig, axes = plt.subplots(
+        1, 2,
+        figsize=(6.4 * 2, 4.8),
+        gridspec_kw={'wspace': 0.4}, 
+        sharey=False, squeeze=False,
+    )
+    ax0 = axes[0][0]
+    ax1 = axes[0][1]
+
+    failureRate = [f/n for f, n in zip(failures, runs)]
+    _, popt, pcov = fit_curves(probabilities, distances, failureRate)
+
+    A, Aerr = popt[0], math.sqrt(pcov[0,0])
+    B, Berr = popt[1], math.sqrt(pcov[1, 1])
+    C, Cerr = popt[2], math.sqrt(pcov[2, 2])
+    pT, pTerr = popt[-2], math.sqrt(pcov[-2,-2])
+    nu, nuerr = popt[-1], math.sqrt(pcov[-1,-1])
+    label = (
+        rf"$A + Bx + Cx^2$" + "\n" +
+        rf"$A = {format(A, Aerr)}$" + "\n" +
+        rf"$B = {format(B, Berr)}$" + "\n" +
+        rf"$C = {format(C, Cerr)}$" + "\n" +
+        rf"$p_t = {format(pT, pTerr)}$" + "\n" +
+        rf"$\nu = {format(nu, nuerr)}$"
+    )
+
+    x = [(p - pT) * d**(1/nu) for p, d in zip(probabilities, distances)]
+    xVar = np.linspace(min(x), max(x), 100)
+    ax1.plot(xVar, A + B*xVar + C*xVar**2, label=label, color='black')
+
+    distancesUnique = list(set(distances))
+    for d in distancesUnique:
+        xMasked, fRateMasked = [], []
+        for i, distance in enumerate(distances): 
+            if d == distance: 
+                xMasked.append(x[i])
+                fRateMasked.append(failureRate[i])
+
+        ax1.plot(xMasked, fRateMasked, linestyle='None', marker='.', label=f"d = {d}")
+
+    ax1.set_title("Collapsed plot")
+    ax1.set_xlabel(r"$(p - p_t)^{1/\nu}$")
+    ax1.set_ylabel(r"$p_f$")
+    ax1.legend()
+
+    stats = [
+        sinter.TaskStats(
+            strong_id=f"d{d}_p{p}",
+            decoder="decoder",
+            json_metadata={"p": p, "d": d},
+            shots=n,
+            errors=f,
+        ) for p, d, f, n in zip(probabilities, distances, failures, runs)
+    ]
+
+    def group_func(stat):
+        d = stat.json_metadata["d"]
+        label = rf"$d = {d}$"
+        return {"label": label, "sort": d}
+
+    def x_func(stat):
+        return stat.json_metadata["p"]
+
+    sinter.plot_error_rate(
+        ax=ax0,
+        stats=stats,
+        x_func=x_func,
+        group_func=group_func,
+    )
+
+    ax0.set_title("Landscape plot")
+    ax0.set_xlabel(r"$p$")
+    ax0.set_ylabel(r"$p_f$")
+    ax0.legend()
+
+    return fig
