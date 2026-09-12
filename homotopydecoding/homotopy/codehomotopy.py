@@ -9,7 +9,7 @@ from ..category.vectorspacef2 import *
 from .grid import *
 from .homotopy import *
 from ..code.quantumcode import ToricCode
-from ..code.classiccode import RepititionCode
+from ..code.classiccode import RepititionCode, HammingCode
 
 
 # toric code faul complex
