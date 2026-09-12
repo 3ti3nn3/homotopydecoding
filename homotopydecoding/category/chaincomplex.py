@@ -602,6 +602,67 @@ class ChainMorphism(Morphism):
             target = ChainComplex.zero()
         return cls(source, target, [])
 
+    @classmethod
+    def block(cls, morphisms: list[list[Morphism]]) -> ChainMorphism:
+        """
+        Builds a chain morphism from a matrix of block morphisms: source = (+)_j source_j,
+        target = (+)_i target_i, assembled degree by degree via _block_morphism on the underlying
+        per-degree (atomic) morphisms - not by reusing _block_morphism at the ChainComplex/
+        ChainMorphism level itself, since that would need a zero ChainMorphism 0: 0 -> target_i
+        built via ChainMorphism.zero(target=target_i), whose source ChainComplex.zero() is an
+        empty chains list with no atomic Object type to fall back on once oplus'd degreewise
+        against a real complex (chain() can't invent a type from an empty list).
+
+        PARAMETERS
+            morphisms (list[list[Morphisms]]): blocks of morphisms
+                morphism[i][j]: source_j -> target_i
+                morphism[i]j] = 0: zero map: source_j -> target_i
+        RETURNS
+            ChainMorphism: (+)_j source_j -> (+)_i target_i
+        """
+        numRows = len(morphisms)
+        numCols = len(morphisms[0]) if numRows else 0
+        if any(len(row) != numCols for row in morphisms):
+            raise ValueError("All rows of the block matrix must have the same number of columns.")
+
+        sourceBlocks = [None] * numCols
+        targetBlocks = [None] * numRows
+        for i, row in enumerate(morphisms):
+            for j, entry in enumerate(row):
+                if entry == 0:
+                    continue
+                if sourceBlocks[j] is None:
+                    sourceBlocks[j] = entry.source
+                elif not sourceBlocks[j].compare(entry.source):
+                    raise ValueError(f"Inconsistent source for column {j}: blocks disagree on source_j.")
+                if targetBlocks[i] is None:
+                    targetBlocks[i] = entry.target
+                elif not targetBlocks[i].compare(entry.target):
+                    raise ValueError(f"Inconsistent target for row {i}: blocks disagree on target_i.")
+
+        if any(block is None for block in sourceBlocks):
+            raise ValueError("Cannot infer source_j for a column that is entirely zero.")
+        if any(block is None for block in targetBlocks):
+            raise ValueError("Cannot infer target_i for a row that is entirely zero.")
+
+        source = _fold_oplus(sourceBlocks)
+        target = _fold_oplus(targetBlocks)
+        morphismCls = next(entry for row in morphisms for entry in row if entry != 0)._morphism_class()
+
+        length = max(len(source.chains), len(target.chains))
+        degreeMorphisms = []
+        for d in range(length):
+            sourceChainBlocks = [block.chain(d) for block in sourceBlocks]
+            targetChainBlocks = [block.chain(d) for block in targetBlocks]
+            entries = {
+                (i, j): morphisms[i][j].morphism(d)
+                for i in range(numRows) for j in range(numCols) if morphisms[i][j] != 0
+            }
+            degreeMorphisms.append(_block_morphism(morphismCls, sourceChainBlocks, targetChainBlocks, entries))
+
+        return cls(source, target, degreeMorphisms)
+
+
     def morphism(self, i: int) -> Morphism:
         """
         morphism C_i -> D_i, treating any i outside [0, len(morphisms)) as the implicit zero map of
@@ -1117,189 +1178,5 @@ class ChainMorphism(Morphism):
 
         return _rebuild(type(self.source), ChainComplex, chains, differentials)
 
-    def mapping_cone_retract(self):
-        """
-        Special deformation retract of the mapping cone MC(f) onto ker(f)[-1] (+) coker(f), by the
-        elementary-vector-space construction: writing source = ker(f) (+) coim(f) and
-        target = im(f) (+) coker(f), MC(f)_i = target_i (+) source_{i-1} decomposes into 4 blocks
-        (im_i, coker_i, ker_{i-1}, coim_{i-1}). The "naive" maps
-            p0_i(im, coker, ker, coim) = (ker, coker)
-            c0_i(ker, coker) = (0, coker, ker, 0)
-            h_i(im, coker, ker, coim) = (0, 0, 0, K_i(im))     where K_i = (f_i|coim(f))^{-1}
-        satisfy p0.c0=id, h.c0=0, p0.h=0, h.h=0 unconditionally (pure linear algebra of the block
-        structure), but are only chain maps w.r.t. the "unperturbed" cone differential that ignores
-        two leakage terms coming from kernel_coimage()/image_cokernel()'s arbitrary (not
-        necessarily differential-compatible) complements: beta_n: coker_{n+1} -> im_n (from d_B
-        applied to a coker representative landing partly back in im(f)) and gamma_n: coim_{n+1} ->
-        ker_n (symmetrically, from d_A applied to a coim representative). The actual cone
-        differential is d_X0 + delta, delta built from beta/gamma - p0, c0 as coded are NOT
-        chain maps of the real complex in general (this was the bug: neither p nor c commuted).
+    
 
-        Since coim(f) (+) im(f) is *always* contractible via h (unconditionally - h doesn't depend
-        on any complement choice), the Basic Perturbation Lemma applies unconditionally to correct
-        this: with phi := h.delta, psi := delta.h (both nilpotent here - phi^2=psi^2=0, since h only
-        ever reads/writes the im/coim slots and delta only ever reads/writes the other two, so two
-        applications always hit an all-zero slot), the corrected data
-            p = p0 + p0.psi            c = c0 + phi.c0            h unchanged
-            d_Y = kernel.differential (+) cokernel.differential + p0.delta.(1+phi).c0
-        is a genuine special deformation retract of the real MC(f) onto ker(f)[-1] (+) coker(f)
-        equipped with this (possibly off-diagonal-corrected) d_Y - verified numerically against a
-        non-split example before being written here. Only implemented for VectorSpaceF2.
-
-        Also returns the (corrected) biproduct structure maps of ker(f)[-1] (+) coker(f): the two
-        injections and two projections satisfy the usual biproduct identities w.r.t. the PLAIN
-        (uncorrected) kernel.differential (+) cokernel.differential --
-        kernelSumProjection . kernelSumInjection = id on ker(f)[-1], cokernelSumProjection .
-        cokernelSumInjection = id on coker(f), the cross composites kernelSumProjection .
-        cokernelSumInjection and cokernelSumProjection . kernelSumInjection are 0, and
-        kernelSumInjection . kernelSumProjection + cokernelSumInjection . cokernelSumProjection
-        = id on the direct sum. Against the CORRECTED d_Y used by the retract above, though,
-        kernelSumInjection/cokernelSumProjection stay genuine chain maps (verified numerically -
-        the correction only ever touches the ker(f)[-1]<-coker(f) block, which these two never
-        read from/write into), but kernelSumProjection/cokernelSumInjection are NOT guaranteed to
-        individually be chain maps of the corrected d_Y (same "arbitrary complement" phenomenon one
-        level up - there's no local contracting homotopy between ker(f)[-1] and coker(f) the way h
-        provides one between coim(f) and im(f)), so they come back built with
-        _unchecked_chain_morphism, exactly like kernel_coimage()/image_cokernel()'s analogous pieces.
-
-        RETURN
-            kernelSumInjection (ChainMorphism): injection ker(f)[-1] -> ker(f)[-1] (+) coker(f)
-            kernelSumProjection (ChainMorphism): projection ker(f)[-1] (+) coker(f) -> ker(f)[-1]
-                (unchecked - not guaranteed to individually commute, see above)
-            cokernelSumInjection (ChainMorphism): injection coker(f) -> ker(f)[-1] (+) coker(f)
-                (unchecked - not guaranteed to individually commute, see above)
-            cokernelSumProjection (ChainMorphism): projection ker(f)[-1] (+) coker(f) -> coker(f)
-            retract (SpecialDeformationRetract): (MC(f), ker(f)[-1] (+) coker(f) with corrected d_Y, p, c, h)
-        """
-        from .homotopy import SpecialDeformationRetract
-
-        _assert_vectorspacef2(self)
-        A, B = self.source, self.target
-
-        # kernel_inclusion/cokernel_projection are always valid chain maps (inclusion of a
-        # subcomplex, projection onto a quotient complex) and come back from kernel_coimage()/
-        # image_cokernel() built through the checked, validated ChainMorphism constructor.
-        # kernel_projection/coimage_inclusion/image_projection/cokernel_inclusion are NOT
-        # guaranteed valid in isolation (see _unchecked_chain_morphism) and come back unchecked.
-        kernelRaw, coimageComplex, kernelInclusion, coimageInclusion, kernelProjection, coimageProjection = self.kernel_coimage()
-        imageComplex, cokernel, imageInclusion, cokernelInclusion, imageProjection, cokernelProjection = self.image_cokernel()
-
-        # K = ker(f)[-1]: same idiom as the shift used elsewhere in this codebase (e.g.
-        # mc_qgpu.py's fCC) -- prepend a zero chain so that K.chain(i) = kernelRaw.chain(i - 1).
-        # Over F2, -x = x, so the sign flip a genuine [-1] shift carries doesn't affect anything.
-        kernel = ChainComplex(
-            [VectorSpaceF2.zero()] + kernelRaw.chains,
-            [VectorSpaceMorphismF2.zero(source=kernelRaw.chain(0))] + kernelRaw.differentials
-        )
-
-        cone = self.cone()
-        dirSumPlain = kernel.oplus(cokernel)
-        length = len(cone.chains)
-
-        def zeroCone(i):
-            return VectorSpaceMorphismF2.zero(cone.chain(i), cone.chain(i))
-
-        # K_i: im(f_i) -> coim(f_i), the inverse of the iso f_i|coim(f_i): coim(f_i) -> im(f_i)
-        # induced by f -- both sides have the same dimension (rank-nullity), so mod2.inverse's
-        # left inverse (its only supported case) is automatically a genuine two-sided inverse here.
-        fRestricted = [
-            imageProjection.morphism(i).times(self.morphism(i)).times(coimageInclusion.morphism(i))
-            for i in range(len(B.chains))
-        ]
-        kInverse = [
-            VectorSpaceMorphismF2(fr.target, fr.source, mod2.inverse(fr.morphism))
-            for fr in fRestricted
-        ]
-
-        pMorphisms, cMorphisms = [], []
-        for i in range(length):
-            sourceBlocksP = [B.chain(i), A.chain(i - 1)]
-            targetBlocksP = [kernel.chain(i), cokernel.chain(i)]
-            pMorphisms.append(_block_morphism(VectorSpaceMorphismF2, sourceBlocksP, targetBlocksP, {
-                (0, 1): kernelProjection.morphism(i - 1),
-                (1, 0): cokernelProjection.morphism(i),
-            }))
-            cMorphisms.append(_block_morphism(VectorSpaceMorphismF2, targetBlocksP, sourceBlocksP, {
-                (0, 1): cokernelInclusion.morphism(i),
-                (1, 0): kernelInclusion.morphism(i - 1),
-            }))
-
-        hMorphisms = []
-        for i in range(length - 1):
-            sourceBlocksH = [B.chain(i), A.chain(i - 1)]
-            targetBlocksH = [B.chain(i + 1), A.chain(i)]
-            entry = coimageInclusion.morphism(i).times(kInverse[i].times(imageProjection.morphism(i))) if i < len(kInverse) else None
-            entries = {(1, 0): entry} if entry is not None else {}
-            hMorphisms.append(_block_morphism(VectorSpaceMorphismF2, sourceBlocksH, targetBlocksH, entries))
-
-        def h(i):
-            return hMorphisms[i] if 0 <= i < len(hMorphisms) else zeroCone(i)
-
-        # delta(i): cone.chain(i+1) -> cone.chain(i), the leakage the naive p0/c0/h miss: an
-        # im_i <- coker_{i+1} block (from d_B not respecting cokernel_inclusion's arbitrary
-        # complement) and a ker_{i-1} <- coim_i block (symmetrically, from d_A not respecting
-        # coimage_inclusion's arbitrary complement).
-        def deltaMorphism(i):
-            sourceBlocks = [B.chain(i + 1), A.chain(i)]
-            targetBlocks = [B.chain(i), A.chain(i - 1)]
-            entries = {}
-            if 0 <= i < len(B.chains) - 1:
-                beta = imageProjection.morphism(i).times(B.differential(i)).times(cokernelInclusion.morphism(i + 1))
-                entries[(0, 0)] = imageInclusion.morphism(i).times(beta).times(cokernelProjection.morphism(i + 1))
-            if i - 1 >= 0:
-                gamma = kernelProjection.morphism(i - 1).times(A.differential(i - 1)).times(coimageInclusion.morphism(i))
-                entries[(1, 1)] = kernelInclusion.morphism(i - 1).times(gamma).times(coimageProjection.morphism(i))
-            return _block_morphism(VectorSpaceMorphismF2, sourceBlocks, targetBlocks, entries)
-
-        def delta(i):
-            return deltaMorphism(i) if 0 <= i < length - 1 else zeroCone(i)
-
-        # phi = h.delta, psi = delta.h : cone.chain(i) -> cone.chain(i), both nilpotent (phi^2=
-        # psi^2=0) since delta only reads/writes the im/coker-vs-ker/coim-crossing blocks that h
-        # never touches, and vice versa - so (1+phi)/(1+psi) are their own exact inverses (mod 2)
-        # and the Basic Perturbation Lemma's geometric series truncates after one term.
-        def phi(i):
-            return h(i - 1).times(delta(i - 1))
-
-        def psi(i):
-            return delta(i).times(h(i))
-
-        pCorrected = [pMorphisms[i].plus(pMorphisms[i].times(psi(i))) for i in range(length)]
-        cCorrected = [cMorphisms[i].plus(phi(i).times(cMorphisms[i])) for i in range(length)]
-
-        dYCorrection = [
-            pMorphisms[i].times(delta(i)).times(
-                VectorSpaceMorphismF2.identity(cone.chain(i + 1)).plus(phi(i + 1))
-            ).times(cMorphisms[i + 1])
-            for i in range(len(dirSumPlain.differentials))
-        ]
-        dirSum = ChainComplex(dirSumPlain.chains, [
-            dirSumPlain.differentials[i].plus(dYCorrection[i]) for i in range(len(dirSumPlain.differentials))
-        ])
-
-        p = ChainMorphism(cone, dirSum, pCorrected)
-        c = ChainMorphism(dirSum, cone, cCorrected)
-        retract = SpecialDeformationRetract(p, c, hMorphisms)
-
-        # Canonical biproduct injections/projections of ker(f)[-1] (+) coker(f), built degree-wise
-        # with the same _injections/_projections helpers _block_morphism uses. kernelSumInjection/
-        # cokernelSumProjection stay checked (the corrected d_Y's only new entry is a
-        # ker(f)[-1]<-coker(f) block, which neither of these reads from/writes into); the other two
-        # are built unchecked (see the docstring above and _unchecked_chain_morphism).
-        kernelSumInjectionMorphisms, cokernelSumInjectionMorphisms = [], []
-        kernelSumProjectionMorphisms, cokernelSumProjectionMorphisms = [], []
-        for i in range(len(dirSum.chains)):
-            blocks = [kernel.chain(i), cokernel.chain(i)]
-            kernelInj, cokernelInj = _injections(VectorSpaceMorphismF2, blocks)
-            kernelProj, cokernelProj = _projections(VectorSpaceMorphismF2, blocks)
-            kernelSumInjectionMorphisms.append(kernelInj)
-            cokernelSumInjectionMorphisms.append(cokernelInj)
-            kernelSumProjectionMorphisms.append(kernelProj)
-            cokernelSumProjectionMorphisms.append(cokernelProj)
-
-        kernelSumInjection = ChainMorphism(kernel, dirSum, kernelSumInjectionMorphisms)
-        cokernelSumInjection = _unchecked_chain_morphism(cokernel, dirSum, cokernelSumInjectionMorphisms)
-        kernelSumProjection = _unchecked_chain_morphism(dirSum, kernel, kernelSumProjectionMorphisms)
-        cokernelSumProjection = ChainMorphism(dirSum, cokernel, cokernelSumProjectionMorphisms)
-
-        return kernelSumInjection, kernelSumProjection, cokernelSumInjection, cokernelSumProjection, retract

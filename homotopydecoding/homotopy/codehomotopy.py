@@ -100,10 +100,10 @@ def tctriangleTOtcsquare(latticeSize: int):
     PARAEMETERS
         latticeSize (int): lattice size
     RETURNS
+        homSec (HomtopySectionRetraction): perturbed homotopy section data 
+            from triangula toric code to squared toric code
         X (Grid): grid of the triangular toric code
         Y (Grid): grid of the squared toric code
-        sdrPert (HomtopySectionRetraction): perturbed homotopy section data 
-            from triangula toric code to squared toric code
     """
     latticeX = latticeSize
     latticeY = latticeX
@@ -192,10 +192,10 @@ def tchoneyTOtcsquare(latticeSize: int):
     PARAEMETERS
         latticeSize (int): lattice size
     RETURNS
-        X (Grid): honeycomb toric code grid 
-        Y (Grid): square toric code grid 
         homSec (HomotopySectionRetraction): homotopy section betwee the honeycomb toric code 
             and the square toric code 
+        X (Grid): honeycomb toric code grid 
+        Y (Grid): square toric code grid 
     """
     latticeX = latticeSize
     latticeY = latticeX
@@ -263,10 +263,10 @@ def tcsquareTOtchoney(latticeSize: int):
     PARAMETERS
         latticeSize (int): lattice size
     RETURNS
-        X (Grid): gird of the square toric code
-        Y (Grid): grid of the honeycomb toric code
         homSec (HomotopySectionRetraction): homotopy section between the square toric code
             and the honeycomb toric code
+        X (Grid): gird of the square toric code
+        Y (Grid): grid of the honeycomb toric code
     """
     Y, X, homRet = tchoneyTOtcsquare(latticeSize)
 
@@ -752,6 +752,30 @@ def ftccTOfttc(distance: int):
     return homSec, ftccTOfttcBlue, ftccTOfttcGreen
 
 
+# mapping cone homotopies
+def build_mapping_cone_grid(f: ChainMorphism):
+    """
+    Embeds the mapping cone into the height-3 mapping cone. 
+
+    PARAMETERS
+        f (ChainMorphism): chain morphism from an auxilliary system 
+    RETURNS
+        X (Grid): grid of the mapping cone
+    """
+    A = f.source
+    Q = f.target
+
+    grid = {
+        (2, 3): [Q.chain(2), 0, Q.differential(1), 0, 0], 
+        (2, 2): [Q.chain(1), 0, Q.differential(0), 0, 0], 
+        (2, 1): [Q.chain(0), 0, 0, 0, 0], 
+        (3, 2): [A.chain(1), f.morphism(1), A.differential(0), 0, 0], 
+        (3, 1): [A.chain(0), f.morphism(0), 0, 0, 0]
+    }
+
+    return Grid(grid)
+
+
 # Ide's homological measurement of the toric code
 def mcTOcoker(distance: int):
     """
@@ -759,11 +783,12 @@ def mcTOcoker(distance: int):
         distance (int): distance of the repetition code
     RETURNS
         homSec (HomotopySectionRetraction): homotopy section data between the the mapping cone and the cokernel 
+        X (Grid): grid of the mapping cone
     """
     tc = ToricCode(distance, distance).complex
-    H = tc.differential[0].morphism.toarray()
+    H = tc.differential(0).morphism.toarray()
 
-    logOp = tc.logical_operators()[0]
+    logOp = tc._homology_representatives(1).toarray()[0]
     dimA1 = len(np.nonzero(logOp)[0])
     suppLogOp = np.nonzero(logOp)[0]
 
@@ -781,19 +806,23 @@ def mcTOcoker(distance: int):
     f1 = VectorSpaceMorphismF2(A1, tc.chain(1), np.eye(tc.chain(1).dimension)[:, suppLogOp])
     f = ChainMorphism(A, tc, [f0, f1])
 
-    assert np.all(mod2.kernel(f0.morphism) == 0) and np.all(mod2.kernel(f1.morphism) == 0), "f is assumed to be injective"
+    assert mod2.kernel(f0.morphism).shape[0] == 0 and mod2.kernel(f1.morphism).shape[0] == 0, "f is assumed to be injective"
 
-    grid = {
-        (2, 3): [tc.chain(2), 0, tc.differential(1), 0, 0], 
-        (2, 2): [tc.chain(1), 0, tc.differential(0), 0, 0], 
-        (2, 1): [tc.chain(0), 0, 0, 0, 0], 
-        (3, 2): [A.chain(1), f.morphism(1), A.differential(0), 0, 0], 
-        (3, 1): [A.chain(0), f.morphism(0), 0, 0, 0]
-    }
-
-    X = Grid(grid)
+    X = build_mapping_cone_grid(f)
+    
     sdrPert = X.apply_hpl()
     homSec = sdrPert.perturbedHomotopySection 
 
+    return homSec, X
 
-    tcCoker = [Code.from_complex(sdr.pProjection.target, d) for sdr, d in zip(sdrPertData, distances)]
+
+# Ide's homologiccal measurement of the color code
+def ccmcTOtccoker(distance: int):
+    """
+    PARAMETERS 
+        distance (int): distance of the color code
+    RETURNS
+        homSec (HomotpySectionRetraction): homotopy section retraction from the logical measurement
+            mapping cone on the color code to two copies of the toric code
+    """
+    pass

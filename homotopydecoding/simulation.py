@@ -380,6 +380,9 @@ def threshold_plot_detail(probabilities: list[float], distances: list[int], fail
     ax0.set_ylabel(r"$p_f$")
     ax0.legend()
 
+    # ax0.set_yscale('log')
+    # ax0.set_xscale('log')
+
     fig.suptitle(title)
 
     return fig
