@@ -162,9 +162,24 @@ def threshold_plot_scan(probabilities: list[float], distances: list[int], failur
             (probabilities[i], distances[i], failures[i], runs[i]) belongs together
         title (str): title of the plot
     """
-    plt.rcParams.update({
-        "text.usetex": False,  # matplotlib's own mathtext -- no system LaTeX install required
-    })
+    try: 
+        plt.rcParams.update({
+            "text.usetex": True,
+            "font.family": "serif",  # matches LaTeX's default (Computer Modern)
+            "text.latex.preamble": r"""
+                \usepackage{amsmath}
+                \usepackage{amssymb}
+                \usepackage{bm}
+                \usepackage{braket}
+                \usepackage{esvect}
+                \usepackage{xcolor}
+                \input{/Users/etiennestock/research/decodingequivalences/script/general/notation.tex}
+            """,
+        })
+    except:
+        plt.rcParams.update({
+            "text.usetex": False,  # matplotlib's own mathtext -- no system LaTeX install required
+        })
 
     fig, ax0 = plt.subplots()
 
@@ -257,7 +272,7 @@ def format(x, xErr):
     return f"({xStr} \\pm {xErrStr}) \\times 10^{{{exponent}}}"
 
 
-def threshold_plot_detail(probabilities: list[float], distances: list[int], failures: list[float], runs: list[int]):
+def threshold_plot_detail(probabilities: list[float], distances: list[int], failures: list[float], runs: list[int], title: str):
     """
     A threshold plot with two subfigure, one showing the zoomed in data, and the second the quality of the fit. 
 
@@ -269,10 +284,26 @@ def threshold_plot_detail(probabilities: list[float], distances: list[int], fail
             (probabilities[i], distances[i]) is a unique tuple of the threshold plot, no other point with the same 
             variables should exist
             (probabilities[i], distances[i], failures[i], runs[i]) belongs together
+        title (str): title of the plot
     """
-    plt.rcParams.update({
-        "text.usetex": False,  # matplotlib's own mathtext -- no system LaTeX install required
-    })
+    try: 
+        plt.rcParams.update({
+            "text.usetex": True,
+            "font.family": "serif",  # matches LaTeX's default (Computer Modern)
+            "text.latex.preamble": r"""
+                \usepackage{amsmath}
+                \usepackage{amssymb}
+                \usepackage{bm}
+                \usepackage{braket}
+                \usepackage{esvect}
+                \usepackage{xcolor}
+                \input{/Users/etiennestock/research/decodingequivalences/script/general/notation.tex}
+            """,
+        })
+    except:
+        plt.rcParams.update({
+            "text.usetex": False,  # matplotlib's own mathtext -- no system LaTeX install required
+        })
 
     fig, axes = plt.subplots(
         1, 2,
@@ -348,5 +379,7 @@ def threshold_plot_detail(probabilities: list[float], distances: list[int], fail
     ax0.set_xlabel(r"$p$")
     ax0.set_ylabel(r"$p_f$")
     ax0.legend()
+
+    fig.suptitle(title)
 
     return fig
