@@ -13,10 +13,11 @@ from ..code.classiccode import RepititionCode
 
 
 # toric code faul complex
-def fttcTOtc(distance: int):
+def fttcTOtc(distance: int, length: int):
     """
     PARAMETERS
-        distance (int): distance/lattice size of the toric code and half the size of the repetition code
+        distance (int): distance/lattice size of the toric code
+        length (int): length of the repetition code
     RETURNS
         homSec (HomotopySectionRetraction): homotopy section data between the fault complex of the 
             toric code and the toric code
@@ -25,7 +26,7 @@ def fttcTOtc(distance: int):
     tcId = ChainMorphism.identity(tc)
     tcZeroHom = HomotopySectionRetraction.zero(tcId, tcId)
 
-    rep = RepititionCode(2*distance).complex.dual()
+    rep = RepititionCode(length).complex.dual()
     repHom = HomotopySectionRetraction(*rep.canonical_homotopy_data())
 
     homSec = tcZeroHom.otimes(repHom)
@@ -33,10 +34,11 @@ def fttcTOtc(distance: int):
     return homSec
 
 
-def fttcTOrep(distance: int):
+def fttcTOrep(distance: int, length: int):
     """
     PARAMETERS
         distance (int): distance/lattice size of the toric code and half the length of the repetition code
+        length (int): length of the repetition code
     RETURNS
         homSec (HomotopySectionRetraction): homotopy section data between the fault complex of the toric code
             repetition code
@@ -44,7 +46,7 @@ def fttcTOrep(distance: int):
     tc = ToricCode(distance, distance).complex
     tcHom = HomotopySectionRetraction(*tc.canonical_homotopy_data())
 
-    rep = RepititionCode(2*distance).complex
+    rep = RepititionCode(length).complex
     repId = ChainMorphism.identity(rep)
     repZeroHom = HomotopySectionRetraction.zero(repId, repId)
 
