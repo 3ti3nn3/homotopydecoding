@@ -817,7 +817,7 @@ def mcTOcoker(distance: int):
 
 
 # Ide's homologiccal measurement of the color code
-def python(distance: int):
+def ccmcTOtcmc(distance: int):
     """
     Translates the cone describing the measurement of a logical operator of the color code to a 
     cone on the toric code.
