@@ -55,7 +55,7 @@ class Code():
 		"""
 		Returns a basis of logical operators of the code.
 		"""
-		return self.complex._homology_representatives(self.qLevel).toarray()
+		return self.complex.homology_inclusion(self.qLevel).morphism.transpose().toarray()
 
 
 class CodeFamily():

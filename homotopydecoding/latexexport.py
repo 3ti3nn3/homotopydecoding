@@ -272,8 +272,8 @@ def _display_collapse_pair(f: SymbolicMorphism, g: SymbolicMorphism):
     SymbolicMorphism._simplify_pair(), but is deliberately NOT wired into times()/_simplify_pair:
     doing it live breaks Perturbation._compute_sigma's convergence (perturbation.py), which
     terminates by hitting an exact structural cancellation between un-folded
-    injection/atom/projection compose chains built by _block_morphism (chaincomplex.py) - folding
-    them early hides that cancellation and the iteration never reaches is_zero(). Applying the same
+    injection/atom/projection compose chains built by Morphism._block_morphism (category.py) -
+    folding them early hides that cancellation and the iteration never reaches is_zero(). Applying the same
     fold only once, after the real computation is finished, purely to build a readable render, gets
     the clean rendering without touching that convergence.
     """

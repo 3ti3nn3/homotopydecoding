@@ -283,6 +283,18 @@ class SymbolicMorphism(Morphism):
     def otimes(self, other: SymbolicMorphism) -> SymbolicMorphism:
         return self._combine("otimes", other)
 
+    @classmethod
+    def _block_morphism(cls, sourceBlocks: list[SymbolicObject], targetBlocks: list[SymbolicObject], entries: dict) -> MatrixMorphism:
+        """
+        Redirects to MatrixMorphism._block_morphism instead of the generic Morphism
+        implementation this would otherwise inherit: the generic injections/projections
+        construction is exactly correct but leaves every entry an unsimplified
+        "iota_i . f . pi_j" compose chain for this purely formal category (nothing collapses that
+        back to just f), where MatrixMorphism's real matrix-of-entries representation (backed by
+        sympy) renders and composes far better - see MatrixMorphism's class docstring.
+        """
+        return MatrixMorphism._block_morphism(sourceBlocks, targetBlocks, entries)
+
     def compare(self, other: Morphism) -> bool:
         if not isinstance(other, SymbolicMorphism) or self._op != other._op:
             return False
@@ -441,7 +453,7 @@ class MatrixMorphism(Morphism):
     A morphism between two direct sums, oplus(sourceParts) -> oplus(targetParts), represented as
     a sympy.Matrix of entries (one sympy expression per (target part, source part) pair) instead
     of SymbolicMorphism's own oplus-of-injection/atom/projection-compose-chains representation -
-    see chaincomplex.py's _block_morphism, whose generic injection/projection construction is
+    see Morphism._block_morphism (category.py), whose generic injection/projection construction is
     exactly correct but leaves those chains entirely unsimplified for a purely symbolic category
     (nothing there ever collapses "iota_i . f . pi_j" back down to just f in its (i, j) slot).
     Building the matrix directly from the sparse block entries, and letting sympy's own
@@ -453,14 +465,15 @@ class MatrixMorphism(Morphism):
     (so that e.g. row i reads as "targetParts[i] = sum_j matrix[i][j] . sourceParts[j]").
 
     An alternate representation for SymbolicMorphism itself, not a separate category: only used
-    for the SymbolicMorphism category (dispatched from chaincomplex._block_morphism and grid.py's
-    block_sum when morphismCls is SymbolicMorphism); every other category keeps using the existing
-    injection/projection construction unchanged. It's deliberately not a full drop-in replacement
-    for SymbolicMorphism - otimes()/dual() below are unimplemented because nothing in the pipeline
-    ever needs them on an already block-assembled morphism: tensor products and duals are always
-    built from plain SymbolicMorphism atoms/trees first (via SymbolicMorphism.otimes()/.dual(),
-    exercised throughout chaincomplex.py's ChainComplex.otimes()/dual() and homotopy.py), and only
-    the fully-assembled result is ever converted into a MatrixMorphism (via _block_morphism/
+    for the SymbolicMorphism category, reached via SymbolicMorphism._block_morphism (which
+    redirects here instead of inheriting the generic Morphism implementation) and grid.py's
+    block_sum; every other category keeps using the generic injection/projection construction
+    unchanged. It's deliberately not a full drop-in replacement for SymbolicMorphism -
+    otimes()/dual() below are unimplemented because nothing in the pipeline ever needs them on an
+    already block-assembled morphism: tensor products and duals are always built from plain
+    SymbolicMorphism atoms/trees first (via SymbolicMorphism.otimes()/.dual(), exercised
+    throughout chaincomplex.py's ChainComplex.otimes()/dual() and homotopy.py), and only the
+    fully-assembled result is ever converted into a MatrixMorphism (via _block_morphism/
     block_sum) - past that point, a MatrixMorphism is only ever combined with other MatrixMorphisms
     via plus/minus/times/oplus.
     """
@@ -480,11 +493,17 @@ class MatrixMorphism(Morphism):
         return _fold_parts(self.targetParts)
 
     @classmethod
-    def from_entries(cls, sourceBlocks: list[SymbolicObject], targetBlocks: list[SymbolicObject], entries: dict) -> MatrixMorphism:
+    def _block_morphism(cls, sourceBlocks: list[SymbolicObject], targetBlocks: list[SymbolicObject], entries: dict) -> MatrixMorphism:
         """
         Builds oplus(sourceBlocks) -> oplus(targetBlocks) from a sparse {(i, j): SymbolicMorphism}
-        dict of block entries, block (i, j): sourceBlocks[j] -> targetBlocks[i] - the exact same
-        signature/convention as chaincomplex._block_morphism, so it can be swapped in directly.
+        dict of block entries, block (i, j): sourceBlocks[j] -> targetBlocks[i] - the same
+        signature/convention as every other category's Morphism._block_morphism, overridden here
+        (rather than inherited) since the generic injections/projections construction would leave
+        every entry an unsimplified "iota_i . f . pi_j" compose chain for a purely formal category
+        (nothing collapses that back to just f), and since MatrixMorphism.zero()'s unspecified
+        side isn't a true dimension-0 identity for oplus (see oplusblock()'s docstring) so the
+        generic zero-padding trick would corrupt block shapes here too. Building the matrix
+        directly from the sparse entries sidesteps both problems at once.
         """
         matrix = sympy.zeros(len(targetBlocks), len(sourceBlocks))
         for (targetIndex, sourceIndex), component in entries.items():
@@ -605,6 +624,44 @@ class MatrixMorphism(Morphism):
 
     def otimes(self, other: Morphism) -> MatrixMorphism:
         raise NotImplementedError("MatrixMorphism.otimes() is not implemented - not needed by the current pipeline.")
+
+    @classmethod
+    def oplusblock(cls, morphisms: list[list[MatrixMorphism]]) -> MatrixMorphism:
+        """
+        Assembles oplus_i source_i -> oplus_j target_j from a dense matrix of morphisms, block
+        (j, i): source_i -> target_j (morphisms[j][i]). Every entry in column i must share the
+        same source, every entry in row j the same target. Built directly via sympy.Matrix
+        hstack/vstack on each entry's .matrix, rather than the generic Morphism.oplusblock/
+        _injections/_projections construction: that generic route pads with cls.zero(source=obj)/
+        cls.zero(target=obj) and folds via oplus assuming zero behaves as a true dimension-0
+        identity for oplus (true for VectorSpaceF2/LaurentRing) - but MatrixMorphism.zero()'s
+        unspecified side is a 1-part [SymbolicObject.zero()] placeholder, and .oplus() just
+        concatenates sourceParts/targetParts lists rather than absorbing it, so every padding zero
+        block would contribute a spurious extra row/column (the same wrinkle zero_blocks() already
+        works around elsewhere in this file). Assembling the matrix directly sidesteps that
+        entirely, and is exactly the reason MatrixMorphism exists in the first place (see class
+        docstring): every entry stays a genuine sympy expression, never an unsimplified
+        injection/projection compose chain.
+        """
+        numTargets = len(morphisms)
+        numSources = len(morphisms[0])
+
+        sources = [morphisms[0][i].source for i in range(numSources)]
+        targets = [morphisms[j][0].target for j in range(numTargets)]
+
+        for j in range(numTargets):
+            for i in range(numSources):
+                entry = morphisms[j][i]
+                if not entry.source.compare(sources[i]):
+                    raise ValueError(f"morphisms[{j}][{i}].source must match the shared source of column {i}.")
+                if not entry.target.compare(targets[j]):
+                    raise ValueError(f"morphisms[{j}][{i}].target must match the shared target of row {j}.")
+
+        newSourceParts = [part for i in range(numSources) for part in morphisms[0][i].sourceParts]
+        newTargetParts = [part for j in range(numTargets) for part in morphisms[j][0].targetParts]
+        rows = [sympy.Matrix.hstack(*[entry.matrix for entry in row]) for row in morphisms]
+        matrix = sympy.Matrix.vstack(*rows)
+        return cls(newSourceParts, newTargetParts, matrix)
 
     def compare(self, other: Morphism) -> bool:
         if not isinstance(other, MatrixMorphism):

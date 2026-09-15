@@ -4,186 +4,109 @@ from ldpc import mod2
 from scipy.sparse import csr_matrix, eye, kron, vstack
 from .vectorspacef2 import VectorSpaceF2, VectorSpaceMorphismF2
 from .. import toolbox
-from .symbols import SymbolicMorphism, MatrixMorphism
 from .laurentring import LaurentRingMorphism
 
 
-def _rebuild(cls, fallback, *args):
-    """
-    Reconstructs a result of the same concrete class as an operand where possible (e.g. a plain
-    ChainComplex stays a ChainComplex across oplus/otimes/dual) - but domain-specific subclasses
-    with their own specialized constructor (e.g. RepititionChain(n), not (chains, differentials))
-    can't be reconstructed this way, so this falls back to the generic fallback class in that case.
-    """
-    try:
-        return cls(*args)
-    except TypeError:
-        return fallback(*args)
-
-
 def _assert_vectorspacef2(self):
-    """
-    Guards the methods (homology, kernel, cokernel, ...) that are only implemented for the
-    VectorSpaceF2 category, i.e. built entirely from ldpc.mod2 on the underlying sparse
-    matrices - there's no generic Object/Morphism-level implementation for these, so calling
-    them on any other category should fail here, not with an obscure error from inside ldpc.mod2.
-    """
     morphismCls = self._morphism_class()
     assert morphismCls is VectorSpaceMorphismF2, (
         f"{type(self).__name__} method only implemented for VectorSpaceMorphismF2, got {morphismCls.__name__}."
     )
 
 
-def _fold_oplus(blocks: list[Object]) -> Object:
-    total = blocks[0]
-    for block in blocks[1:]:
-        total = total.oplus(block)
-    return total
-
-
-def _injections(morphismCls, blocks: list[Object]) -> list[Morphism]:
+def split_short_exact_sequence( inclusion: ChainMorphism, retraction: list[Morphism], projection: ChainMorphism, section: list[Morphism]) -> tuple[ChainMorphism, ChainMorphism]:
     """
-    Injections iota_i: blocks[i] -> oplus(blocks), one per block. Built purely from
-    identity/zero/oplus, since Object/Morphism expose no coproduct-injection primitive directly -
-    padding every other slot with the zero morphism out of Object.zero() and oplus-ing the pieces
-    together gives exactly that injection, up to the compare()-equality blocks[i].oplus(zero) == blocks[i].
-    """
-    injections = []
-    for index in range(len(blocks)):
-        pieces = [
-            morphismCls.identity(obj) if i == index else morphismCls.zero(target=obj)
-            for i, obj in enumerate(blocks)
-        ]
-        injections.append(_fold_oplus_morphisms(pieces))
-    return injections
-
-
-def _projections(morphismCls, blocks: list[Object]) -> list[Morphism]:
-    """
-    Projections pi_i: oplus(blocks) -> blocks[i], the mirror construction of _injections.
-    """
-    projections = []
-    for index in range(len(blocks)):
-        pieces = [
-            morphismCls.identity(obj) if i == index else morphismCls.zero(source=obj)
-            for i, obj in enumerate(blocks)
-        ]
-        projections.append(_fold_oplus_morphisms(pieces))
-    return projections
-
-
-def _fold_oplus_morphisms(pieces: list[Morphism]) -> Morphism:
-    total = pieces[0]
-    for piece in pieces[1:]:
-        total = total.oplus(piece)
-    return total
-
-
-def _block_morphism(morphismCls, sourceBlocks: list[Object], targetBlocks: list[Object], entries: dict) -> Morphism:
-    """
-    Builds oplus(sourceBlocks) -> oplus(targetBlocks) from a sparse {(i, j): Morphism} dict of
-    block entries, block (i, j): sourceBlocks[j] -> targetBlocks[i]; missing entries are the zero
-    block. Assembled entirely from injections/projections/plus/times (component = iota_i . entry
-    . pi_j), so this works for any category - no matrix-slicing primitive is required.
-
-    For SymbolicMorphism specifically, delegates to MatrixMorphism.from_entries() instead: the
-    injection/projection construction below is exactly correct but leaves its composites entirely
-    unsimplified for a purely formal category (nothing collapses "iota_i . f . pi_j" back to f),
-    where a real matrix-of-entries representation (backed by sympy, see MatrixMorphism in symbols.py) renders
-    and composes far better.
-    """
-    if morphismCls is SymbolicMorphism:
-        return MatrixMorphism.from_entries(sourceBlocks, targetBlocks, entries)
-
-    sourceObj = _fold_oplus(sourceBlocks)
-    targetObj = _fold_oplus(targetBlocks)
-    injections = _injections(morphismCls, targetBlocks)
-    projections = _projections(morphismCls, sourceBlocks)
-
-    total = morphismCls.zero(sourceObj, targetObj)
-    for (i, j), component in entries.items():
-        total = total.plus(injections[i].times(component.times(projections[j])))
-    return total
-
-
-def _induced_subcomplex_with_maps(primaryBases: list, differential, numChains: int, keepComplement: bool):
-    """
-    Shared machinery behind ChainMorphism.kernel/coimage (primaryBases = per-degree kernels of
-    self.morphism(i), differential = self.source.differential) and image/cokernel (primaryBases =
-    per-degree image row bases, differential = self.target.differential): builds the induced
-    sub/quotient chains and differentials by expressing the ambient differential in a
-    [primaryBasis; complement] basis and projecting onto whichever half (primaryBasis for
-    kernel/image, complement for coimage/cokernel) this is a subcomplex/quotient complex of.
-    Only valid for the VectorSpaceF2 category (via ldpc.mod2); callers assert this first.
-
-    Also returns the per-degree projection (ambient -> subcomplex) and inclusion (subcomplex ->
-    ambient) matrices used to build that subcomplex, instead of discarding them like
-    _induced_subcomplex -- callers that need the actual map (kernel_projection, cokernel_inclusion,
-    ...), not just the resulting complex, build their ChainMorphism from these.
+    Corrects a candidate degreewise retraction/section of a split short exact sequence of chain
+    complexes 0 -> A -inclusion-> B -projection-> C -> 0 into genuine chain morphisms B -> A /
+    C -> B. Solves one global sparse linear system (Kronecker-vectorized, since neighboring
+    degrees are coupled) for the correction via toolbox.mod2_solve_particular - solvable exactly
+    when the sequence splits as chain complexes.
 
     PARAMETERS
-        primaryBases (list[scipy.sparse matrix]): per-degree kernel or image row basis
-        differential (Callable[[int], Morphism]): self.source.differential or self.target.differential
-        numChains (int): number of degrees (len(source.chains) or len(target.chains))
-        keepComplement (bool): False for kernel/image (keep the primary basis itself),
-            True for coimage/cokernel (keep the complement, i.e. the quotient)
+        inclusion (ChainMorphism): A -> B
+        retraction (list[Morphism]): candidate retraction, retraction[d]: B_d -> A_d
+        projection (ChainMorphism): B -> C
+        section (list[Morphism]): candidate section, section[d]: C_d -> B_d
     RETURN
-        subcomplex (ChainComplex)
-        projections (list[scipy.sparse matrix]): per-degree ambient -> subcomplex matrix
-        inclusions (list[scipy.sparse matrix]): per-degree subcomplex -> ambient matrix, as a row
-            basis (i.e. shape (dim(subcomplex), dim(ambient)); transpose for morphism convention)
+        retraction (ChainMorphism): B -> A
+        section (ChainMorphism): C -> B
+    RAISES
+        ValueError: if the sequence does not split as chain complexes
     """
-    complements = [mod2.row_complement_basis(b) for b in primaryBases]
-    inverses = [mod2.inverse(vstack((b, c)).tocsr()) for b, c in zip(primaryBases, complements)]
+    A, B, C = inclusion.source, inclusion.target, projection.target
+    _assert_vectorspacef2(B)
+    length = len(B.chains)
 
-    if keepComplement:
-        chains = [VectorSpaceF2(c.shape[0]) for c in complements]
-        projections = [inv.transpose()[b.shape[0]:, :] for b, inv in zip(primaryBases, inverses)]
-        inclusions = complements
-    else:
-        chains = [VectorSpaceF2(b.shape[0]) for b in primaryBases]
-        projections = [inv.transpose()[:b.shape[0], :] for b, inv in zip(primaryBases, inverses)]
-        inclusions = primaryBases
+    iMat = [inclusion.morphism(d).morphism for d in range(length)]
+    rMat = [retraction[d].morphism for d in range(length)]
+    pMat = [projection.morphism(d).morphism for d in range(length)]
+    sMat = [section[d].morphism for d in range(length)]
+    dB = [B.differential(d).morphism for d in range(length - 1)]
+    dA = [A.differential(d).morphism for d in range(length - 1)]
+    dC = [C.differential(d).morphism for d in range(length - 1)]
 
-    differentials = [
-        VectorSpaceMorphismF2(
-            chains[i + 1], chains[i],
-            toolbox.mod2_sparse(toolbox.mod2_sparse(csr_matrix(projections[i]) @ differential(i).morphism) @ inclusions[i + 1].transpose()),
-        )
-        for i in range(numChains - 1)
+    Adim = [m.shape[1] for m in iMat]
+    Cdim = [m.shape[0] for m in pMat]
+
+    deltaPrime = [
+        toolbox.mod2_sparse((dA[d] @ rMat[d + 1] + rMat[d] @ dB[d]) @ sMat[d + 1])
+        for d in range(length - 1)
     ]
-    return ChainComplex(chains, differentials), projections, inclusions
 
+    # Unknowns w(d): A_d x C_d, flattened column-major, concatenated over d=0..length-1.
+    sizes = [Adim[d] * Cdim[d] for d in range(length)]
+    offsets = [0]
+    for size in sizes:
+        offsets.append(offsets[-1] + size)
+    totalVars = offsets[-1]
 
-def _unchecked_chain_morphism(source: ChainComplex, target: ChainComplex, morphisms: list) -> ChainMorphism:
-    """
-    Builds a ChainMorphism without running _check_structure()'s degreewise commutativity check.
+    # Equation d (d=0..length-2): dA(d)@w(d+1) + w(d)@dC(d) = delta'(d)
+    #   vec(dA(d)@w(d+1)) = kron(I_{C_{d+1}}, dA(d)) @ vec(w(d+1))  -- writes into w(d+1)'s slot
+    #   vec(w(d)@dC(d))   = kron(dC(d)^T, I_{A_d})   @ vec(w(d))    -- writes into w(d)'s slot
+    # Degree 0 only ever appears via its w(d) slot (equation d=0); degree length-1 only ever
+    # appears via its w(d+1) slot (equation d=length-2) - boundaries fall out of the range
+    # bounds automatically, no special-casing needed.
+    rowBlocks, rhsBlocks = [], []
+    for d in range(length - 1):
+        rowSize = Adim[d] * Cdim[d + 1]
+        coeffNext = kron(eye(Cdim[d + 1], format="csr", dtype=int), dA[d], format="csr")
+        coeffCur = kron(dC[d].transpose(), eye(Adim[d], format="csr", dtype=int), format="csr")
+        row = csr_matrix((rowSize, totalVars), dtype=int).tolil()
+        row[:, offsets[d + 1]:offsets[d + 2]] = coeffNext
+        row[:, offsets[d]:offsets[d + 1]] = coeffCur
+        rowBlocks.append(toolbox.mod2_sparse(row.tocsr()))
+        rhsBlocks.append(deltaPrime[d].reshape((rowSize, 1), order="F"))
 
-    Used only for the auxiliary per-degree pieces (kernel_projection, coimage_inclusion,
-    image_projection, cokernel_inclusion) inside mapping_cone_retract: a subcomplex need not admit
-    a complementary subcomplex in general (e.g. the identity map k -id-> k has a subcomplex - its
-    target copy - with no complement), so these four are not always valid chain maps of A/B in
-    isolation. They're still meaningful degree-by-degree building blocks: mapping_cone_retract only
-    needs the final assembled p/c (which weave them together with f itself via the cone's
-    differential) to actually commute, which ChainMorphism(...) does check when p/c are built.
-    """
-    morphism = object.__new__(ChainMorphism)
-    morphism.source = source
-    morphism.target = target
-    morphism.morphisms = morphisms
-    return morphism
+    D_total = vstack(rowBlocks, format="csr") if rowBlocks else csr_matrix((0, totalVars), dtype=int)
+    rhs = vstack(rhsBlocks, format="csr") if rhsBlocks else csr_matrix((0, 1), dtype=int)
 
+    try:
+        xVec = toolbox.mod2_solve_particular(D_total, rhs)
+    except ValueError as exc:
+        raise ValueError(
+            "split_short_exact_sequence(): the sequence does not split as chain complexes - no "
+            "chain-map retraction/section exists."
+        ) from exc
 
-def _induced_subcomplex(primaryBases: list, differential, numChains: int, keepComplement: bool) -> ChainComplex:
-    """
-    Thin wrapper around _induced_subcomplex_with_maps for the (common) callers that only need the
-    resulting subcomplex, not the projection/inclusion maps that built it.
+    w = [
+        xVec[offsets[d]:offsets[d + 1], :].reshape((Adim[d], Cdim[d]), order="F")
+        for d in range(length)
+    ]
+    correctedR = [toolbox.mod2_sparse(rMat[d] + w[d] @ pMat[d]) for d in range(length)]
 
-    RETURN
-        subcomplex (ChainComplex)
-    """
-    complex, _, _ = _induced_subcomplex_with_maps(primaryBases, differential, numChains, keepComplement)
-    return complex
+    e = [
+        toolbox.mod2_sparse(eye(iMat[d].shape[0], format="csr", dtype=int) - iMat[d] @ correctedR[d])
+        for d in range(length)
+    ]
+    correctedS = [toolbox.mod2_sparse(e[d] @ sMat[d]) for d in range(length)]
+
+    retraction = ChainMorphism(B, A, [
+        VectorSpaceMorphismF2(B.chain(d), A.chain(d), correctedR[d]) for d in range(length)
+    ])
+    section = ChainMorphism(C, B, [
+        VectorSpaceMorphismF2(C.chain(d), B.chain(d), correctedS[d]) for d in range(length)
+    ])
+    return retraction, section
 
 
 class ChainComplex(Object):
@@ -252,7 +175,7 @@ class ChainComplex(Object):
         length = max(len(self.chains), len(other.chains))
         chains = [self.chain(i).oplus(other.chain(i)) for i in range(length)]
         differentials = [self.differential(i).oplus(other.differential(i)) for i in range(length - 1)]
-        return _rebuild(type(self), ChainComplex, chains, differentials)
+        return ChainComplex(chains, differentials)
 
     def otimes(self, other: Object) -> Object:
         """
@@ -261,6 +184,7 @@ class ChainComplex(Object):
         """
         if not isinstance(other, ChainComplex):
             raise ValueError("other unexpected class object.")
+
         morphismCls = self._morphism_class()
         selfDegree = len(self.chains)
         otherDegree = len(other.chains)
@@ -271,7 +195,7 @@ class ChainComplex(Object):
             return list(range(lo, hi + 1)) if lo <= hi else []
 
         tensorChains = [
-            _fold_oplus([self.chain(i).otimes(other.chain(k - i)) for i in blocks(k)])
+            Object.fold_oplus([self.chain(i).otimes(other.chain(k - i)) for i in blocks(k)])
             for k in range(tensorDegree)
         ]
 
@@ -297,9 +221,9 @@ class ChainComplex(Object):
                     else:
                         entries[(rowIndex, colIndex)] = entry
 
-            tensorDifferentials.append(_block_morphism(morphismCls, sourceBlocks, targetBlocks, entries))
+            tensorDifferentials.append(morphismCls._block_morphism(sourceBlocks, targetBlocks, entries))
 
-        return _rebuild(type(self), ChainComplex, tensorChains, tensorDifferentials)
+        return ChainComplex(tensorChains, tensorDifferentials)
 
     def compare(self, other: Object) -> bool:
         if not isinstance(other, ChainComplex):
@@ -359,7 +283,7 @@ class ChainComplex(Object):
         """
         dualChains = list(reversed([chain.dual() for chain in self.chains]))
         dualDifferentials = list(reversed([d.dual() for d in self.differentials]))
-        return _rebuild(type(self), ChainComplex, dualChains, dualDifferentials)
+        return ChainComplex(dualChains, dualDifferentials)
 
     def subcomplex(self, low: int, high: int) -> ChainComplex:
         """
@@ -375,7 +299,7 @@ class ChainComplex(Object):
         """
         chains = [self.chain(i) for i in range(low, high)]
         differentials = [self.differential(i) for i in range(low, high - 1)]
-        return _rebuild(type(self), ChainComplex, chains, differentials)
+        return ChainComplex(chains, differentials)
 
     def cycles(self, i: int):
         """
@@ -405,157 +329,93 @@ class ChainComplex(Object):
         """
         return self.differential(i).image()
 
-    def _homology_representatives(self, i: int):
+    def _homology(self, i: int) -> tuple[VectorSpaceF2, Morphism, Morphism]:
         """
-        Row basis of C_i (as a sparse matrix) representing H_i(C) = Z_i/B_i: stack [B_i; Z_i] and
-        take the pivot rows landing in the Z_i block - those are exactly a set of Z_i rows that
-        are independent of B_i, i.e. coset representatives of Z_i/B_i. Only implemented for
-        VectorSpaceF2.
+        Computes H_i(C) = Z_i/B_i together with its canonical projection C_i -> H_i(C) and an
+        inclusion H_i(C) -> C_i built from a chosen set of coset representatives of B_i in Z_i:
+        stack [B_i; Z_i] and take the pivot rows landing in the Z_i block - those are exactly a
+        set of Z_i rows independent of B_i. Shares this and the (B_i; H_i; complement)
+        change-of-basis inverse across all three results instead of recomputing them separately,
+        the way homology()/homology_projection()/homology_inclusion() used to. Only implemented
+        for VectorSpaceF2.
+
+        RETURN
+            homology (VectorSpaceF2): H_i, as an object
+            projection (Morphism): C_i -> H_i(C)
+            inclusion (Morphism): H_i(C) -> C_i
         """
         _assert_vectorspacef2(self)
-        Z = mod2.kernel(self.differential(i - 1).morphism)
-        B = mod2.row_basis(self.differential(i).morphism.transpose())
+        Z = self.cycles(i).morphism.transpose()
+        B = self.boundaries(i).morphism.transpose()
         dimB = B.shape[0]
+
         pivots = mod2.pivot_rows(vstack((B, Z)).tocsr())
         repRows = [p - dimB for p in pivots if p >= dimB]
-        if not repRows:
-            return csr_matrix((0, self.chain(i).dimension), dtype=int)
-        return Z.tocsr()[repRows, :]
+        H = Z.tocsr()[repRows, :] if repRows else csr_matrix((0, self.chain(i).dimension), dtype=int)
+        dimH = H.shape[0]
+
+        homology = VectorSpaceF2(dimH)
+        basis = vstack((B, H)).tocsr()
+        complement = mod2.row_complement_basis(basis)
+        fullBasisInv = mod2.inverse(vstack((basis, complement)).tocsr())
+        projectionMat = fullBasisInv.transpose()[dimB:dimB + dimH, :]
+
+        projection = VectorSpaceMorphismF2(self.chain(i), homology, projectionMat)
+        inclusion = VectorSpaceMorphismF2(homology, self.chain(i), H.transpose())
+        return homology, projection, inclusion
 
     def homology(self, i: int) -> Object:
-        """
-        Computes the homology of the chain complex. i may be outside the complex's own range,
-        in which case it's treated as the (trivial) zero chain. Only implemented for VectorSpaceF2.
+        return self._homology(i)[0]
 
-        PARAMETER
-            i (int): index of the chain complex
-        RETURN
-            homology (VectorSpaceF2): the i-th homology H_i, as an object
-        """
-        _assert_vectorspacef2(self)
-        return VectorSpaceF2(self._homology_representatives(i).shape[0])
+    def homology_projection(self, i: int) -> Morphism:
+        return self._homology(i)[1]
 
+    def homology_inclusion(self, i: int) -> Morphism:
+        return self._homology(i)[2]
+    
     def homology_complex(self) -> ChainComplex:
-        """
-        Computes the chain complex with homology as chains and zero differentials. Only
-        implemented for VectorSpaceF2.
-
-        RETURN
-            homology (ChainComplex):
-        """
-        _assert_vectorspacef2(self)
         chains = [self.homology(i) for i in range(len(self.chains))]
         differentials = [VectorSpaceMorphismF2.zero(chains[i + 1], chains[i]) for i in range(len(chains) - 1)]
         return ChainComplex(chains, differentials)
 
-    def homology_projection(self, i: int) -> Morphism:
+    def sdr(self) -> "SpecialDeformationRetract":
         """
-        Computes a projection onto the homology. Only implemented for VectorSpaceF2.
-
-        PARAMETERS
-            i (int): index of the chain complex
-        RETURN
-            projection (Morphism): projection C_i -> H_i(C)
-        """
-        _assert_vectorspacef2(self)
-        B = mod2.row_basis(self.differential(i).morphism.transpose())
-        H = self._homology_representatives(i)
-        dimB, dimH = B.shape[0], H.shape[0]
-        basis = vstack((B, H)).tocsr()
-        complement = mod2.row_complement_basis(basis)
-        fullBasisInv = mod2.inverse(vstack((basis, complement)).tocsr())
-        projection = fullBasisInv.transpose()[dimB:dimB + dimH, :]
-        return VectorSpaceMorphismF2(self.chain(i), self.homology(i), projection)
-
-    def homology_inclusion(self, i: int) -> Morphism:
-        """
-        Computes an inclusion map from the homology into the chain. Only implemented for VectorSpaceF2.
-
-        PARAMTERS
-            i (int): index of the chain complex
-        RETURN
-            inclusion (Morphism): inclusion H_i(C) -> C_i
-        """
-        _assert_vectorspacef2(self)
-        H = self._homology_representatives(i)
-        return VectorSpaceMorphismF2(self.homology(i), self.chain(i), H.transpose())
-
-    def homology_projection_morphism(self) -> ChainMorphism:
-        """
-        Computes the full projection onto the homology as a chain morphism. Only implemented for
-        VectorSpaceF2.
-
-        RETURN
-            projection (ChainMorphism): projection chain morphism
-        """
-        _assert_vectorspacef2(self)
-        complex = self.homology_complex()
-        morphisms = [self.homology_projection(i) for i in range(len(self.chains))]
-        return ChainMorphism(self, complex, morphisms)
-
-    def homology_inclusion_morphism(self) -> ChainMorphism:
-        """
-        Computes the full inclusion of the homology into the chain complex as chain morphism. Only
-        implemented for VectorSpaceF2.
-
-        RETURN
-            inclusion (ChainMorphism): inclusion chain morphism
-        """
-        _assert_vectorspacef2(self)
-        complex = self.homology_complex()
-        morphisms = [self.homology_inclusion(i) for i in range(len(self.chains))]
-        return ChainMorphism(complex, self, morphisms)
-
-    def canonical_homotopy(self) -> list[Morphism]:
-        """
-        Computes the canonical contracting homotopy. For each degree i, h_i: C_i -> C_{i+1} is the
-        composition of the projection C_i -> im(d_{i+1}), the inverse of the isomorphism induced by
-        d_{i+1}: C_{i+1}/ker(d_{i+1}) -> im(d_{i+1}), and the inclusion C_{i+1}/ker(d_{i+1}) -> C_{i+1}
-        given by a chosen set of coset representatives (a complement of ker(d_{i+1}) in C_{i+1}).
-
-        The projection C_i -> im(d_{i+1}) must be taken along the same complement used to build
-        h_{i-1} (a complement of ker(d_i) in C_i, carried over from the previous degree) plus the
-        same homology(i) representative used by homology_projection/homology_inclusion - not an
-        arbitrary complement of im(d_{i+1}) - otherwise the two-sided identity g*f - id = dh + hd
-        generally fails at interior degrees, since it combines terms from two adjacent degrees.
-
+        Computes the canonical deformation retract of the chain complex onto its homology.
         Only implemented for VectorSpaceF2.
 
         RETURN
-            homotopy (list[Morphism]): homotopy maps, h_i: C_{i} -> C_{i+1}
+            retract (SpecialDeformationRetract): (projection, inclusion, homotopy) onto the homology
         """
+        from ..homotopy.homotopy import SpecialDeformationRetract
+
         _assert_vectorspacef2(self)
+
+        homologyData = [self._homology(i) for i in range(len(self.chains))]
+
         homotopy = []
         prevComplement = csr_matrix((0, self.chain(0).dimension), dtype=int)
         for i in range(len(self.differentials)):
             d = self.differentials[i].morphism
-            kernel = mod2.kernel(d)
+            kernel = self.cycles(i + 1).morphism.transpose()
             complement = mod2.row_complement_basis(kernel)
             image = toolbox.mod2_sparse(complement @ d.transpose())
             dimB = image.shape[0]
-            homologyRep = self._homology_representatives(i)
+            homologyRep = homologyData[i][2].morphism.transpose()
             imageComplement = vstack((prevComplement, homologyRep)).tocsr()
             fullBasisInv = mod2.inverse(vstack((image, imageComplement)).tocsr())
             boundaryCoordinates = csr_matrix(fullBasisInv.transpose()[:dimB, :])
             h = toolbox.mod2_sparse(complement.transpose() @ boundaryCoordinates)
             homotopy.append(VectorSpaceMorphismF2(self.chain(i), self.chain(i + 1), h))
             prevComplement = complement
-            
-        return homotopy
 
-    def canonical_homotopy_data(self) -> tuple[ChainMorphism, ChainMorphism, list[Morphism]]:
-        """
-        Returns the canonical homotopy data for the reduction to the homology, as
-        (projection, inclusion, homotopy) - not literally a homotopy.SpecialDeformationRetract,
-        since that class is built on the old numpy-array ChainComplex/ChainMorphism from
-        homotopy.py, an incompatible data model from the Object/Morphism-based classes here. Only
-        implemented for VectorSpaceF2.
-
-        RETURN
-            data (tuple[ChainMorphism, ChainMorphism, list[Morphism]]): (projection, inclusion, homotopy)
-        """
-        _assert_vectorspacef2(self)
-        return self.homology_projection_morphism(), self.homology_inclusion_morphism(), self.canonical_homotopy()
+        homologyChains = [data[0] for data in homologyData]
+        homologyDifferentials = [
+            VectorSpaceMorphismF2.zero(homologyChains[i + 1], homologyChains[i]) for i in range(len(homologyChains) - 1)
+        ]
+        homologyComplex = ChainComplex(homologyChains, homologyDifferentials)
+        projection = ChainMorphism(self, homologyComplex, [data[1] for data in homologyData])
+        inclusion = ChainMorphism(homologyComplex, self, [data[2] for data in homologyData])
+        return SpecialDeformationRetract(projection, inclusion, homotopy)
 
 
 class ChainMorphism(Morphism):
@@ -606,12 +466,7 @@ class ChainMorphism(Morphism):
     def block(cls, morphisms: list[list[Morphism]]) -> ChainMorphism:
         """
         Builds a chain morphism from a matrix of block morphisms: source = (+)_j source_j,
-        target = (+)_i target_i, assembled degree by degree via _block_morphism on the underlying
-        per-degree (atomic) morphisms - not by reusing _block_morphism at the ChainComplex/
-        ChainMorphism level itself, since that would need a zero ChainMorphism 0: 0 -> target_i
-        built via ChainMorphism.zero(target=target_i), whose source ChainComplex.zero() is an
-        empty chains list with no atomic Object type to fall back on once oplus'd degreewise
-        against a real complex (chain() can't invent a type from an empty list).
+        target = (+)_i target_i.
 
         PARAMETERS
             morphisms (list[list[Morphisms]]): blocks of morphisms
@@ -645,8 +500,8 @@ class ChainMorphism(Morphism):
         if any(block is None for block in targetBlocks):
             raise ValueError("Cannot infer target_i for a row that is entirely zero.")
 
-        source = _fold_oplus(sourceBlocks)
-        target = _fold_oplus(targetBlocks)
+        source = Object.fold_oplus(sourceBlocks)
+        target = Object.fold_oplus(targetBlocks)
         morphismCls = next(entry for row in morphisms for entry in row if entry != 0)._morphism_class()
 
         length = max(len(source.chains), len(target.chains))
@@ -658,16 +513,14 @@ class ChainMorphism(Morphism):
                 (i, j): morphisms[i][j].morphism(d)
                 for i in range(numRows) for j in range(numCols) if morphisms[i][j] != 0
             }
-            degreeMorphisms.append(_block_morphism(morphismCls, sourceChainBlocks, targetChainBlocks, entries))
+            degreeMorphisms.append(morphismCls._block_morphism(sourceChainBlocks, targetChainBlocks, entries))
 
         return cls(source, target, degreeMorphisms)
-
 
     def morphism(self, i: int) -> Morphism:
         """
         morphism C_i -> D_i, treating any i outside [0, len(morphisms)) as the implicit zero map of
-        the correct shape - lets callers relate two morphisms of different lengths without
-        padding them by hand.
+        the correct shape.
 
         RETURN
             (Morphism): i-th morphism
@@ -684,8 +537,7 @@ class ChainMorphism(Morphism):
     def vectorspacesf2(self) -> ChainMorphism:
         """
         Converts a chain morphism built over the LaurentRing category to the corresponding chain
-        morphism over VectorSpaceF2, by applying LaurentRingMorphism.vectorspacesf2() to every
-        degree. Only implemented for LaurentRingMorphism chain morphisms.
+        morphism over VectorSpaceF2.
 
         RETURN
             morphism (ChainMorphism): the same morphism, translated into VectorSpaceMorphismF2
@@ -714,14 +566,14 @@ class ChainMorphism(Morphism):
             raise ValueError("Source and target must match for addition.")
         length = max(len(self.source.chains), len(self.target.chains))
         morphisms = [self.morphism(i).plus(other.morphism(i)) for i in range(length)]
-        return _rebuild(type(self), ChainMorphism, self.source, self.target, morphisms)
+        return ChainMorphism(self.source, self.target, morphisms)
 
     def minus(self, other: ChainMorphism) -> ChainMorphism:
         if not self.source.compare(other.source) or not self.target.compare(other.target):
             raise ValueError("Source and target must match for subtraction.")
         length = max(len(self.source.chains), len(self.target.chains))
         morphisms = [self.morphism(i).minus(other.morphism(i)) for i in range(length)]
-        return _rebuild(type(self), ChainMorphism, self.source, self.target, morphisms)
+        return ChainMorphism(self.source, self.target, morphisms)
 
     def times(self, other: ChainMorphism) -> ChainMorphism:
         """
@@ -731,14 +583,14 @@ class ChainMorphism(Morphism):
             raise ValueError("Source of self must match target of other for composition.")
         length = max(len(other.source.chains), len(self.source.chains), len(self.target.chains))
         morphisms = [self.morphism(i).times(other.morphism(i)) for i in range(length)]
-        return _rebuild(type(self), ChainMorphism, other.source, self.target, morphisms)
+        return ChainMorphism(other.source, self.target, morphisms)
 
     def oplus(self, other: ChainMorphism) -> ChainMorphism:
         newSource = self.source.oplus(other.source)
         newTarget = self.target.oplus(other.target)
         length = max(len(self.source.chains), len(other.source.chains), len(self.target.chains), len(other.target.chains))
         morphisms = [self.morphism(i).oplus(other.morphism(i)) for i in range(length)]
-        return _rebuild(type(self), ChainMorphism, newSource, newTarget, morphisms)
+        return ChainMorphism(newSource, newTarget, morphisms)
 
     def otimes(self, other: ChainMorphism) -> ChainMorphism:
         """
@@ -766,9 +618,9 @@ class ChainMorphism(Morphism):
                 (index, index): self.morphism(i).otimes(other.morphism(k - i))
                 for index, i in enumerate(colBlocks)
             }
-            morphisms.append(_block_morphism(morphismCls, sourceBlocks, targetBlocks, entries))
+            morphisms.append(morphismCls._block_morphism(sourceBlocks, targetBlocks, entries))
 
-        return _rebuild(type(self), ChainMorphism, source, target, morphisms)
+        return ChainMorphism(source, target, morphisms)
 
     def compare(self, other: ChainMorphism) -> bool:
         if not isinstance(other, ChainMorphism):
@@ -787,10 +639,7 @@ class ChainMorphism(Morphism):
 
     def subcomplex(self, low: int, high: int) -> ChainMorphism:
         """
-        Restricts the chain morphism to the degrees low <= i < high: source and target are each
-        restricted via ChainComplex.subcomplex(low, high), and the per-degree maps morphism(i)
-        (which already treats out-of-range i as the zero morphism) are sliced the same way, so the
-        result still commutes with the (equally restricted) differentials of source/target.
+        Restricts the chain morphism to the degrees low <= i < high.
 
         PARAMETERS
             low (int): lowest degree to keep (inclusive)
@@ -801,361 +650,161 @@ class ChainMorphism(Morphism):
         source = self.source.subcomplex(low, high)
         target = self.target.subcomplex(low, high)
         morphisms = [self.morphism(i) for i in range(low, high)]
-        return _rebuild(type(self), ChainMorphism, source, target, morphisms)
+        return ChainMorphism(source, target, morphisms)
 
     def dual(self) -> ChainMorphism:
         """
-        source.dual() and target.dual() each reverse their own chains list around their own
-        length, so reversing self.morphisms only lines up correctly when source and target have
-        the same number of degrees - which every chain morphism arising from a genuine map of
-        complexes does; a length mismatch here means source/target were built inconsistently.
+        Computes the dual of object. 
         """
         if len(self.source.chains) != len(self.target.chains):
             raise ValueError("dual() requires source and target to have the same number of degrees.")
         length = len(self.source.chains)
         dualMorphisms = list(reversed([self.morphism(i).dual() for i in range(length)]))
-        return _rebuild(type(self), ChainMorphism, self.target.dual(), self.source.dual(), dualMorphisms)
+        return ChainMorphism(self.target.dual(), self.source.dual(), dualMorphisms)
 
-    def kernel_coimage(self):
+    def kernel(self) -> ChainMorphism:
         """
-        Kernel ker(f) of the chain morphism f: A -> B (f = self, A = source) together with the
-        coimage coim(f) = A/ker(f): a subcomplex/quotient-complex pair of A, built from the
-        per-degree kernel of f via _induced_subcomplex_with_maps. ker(f) is realized as the
-        literal kernel subcomplex; coim(f) is realized concretely as a chosen complement of
-        ker(f) in A, so coimageInclusion is an actual section of the quotient rather than just
-        an abstract quotient object.
-
-        kernelInclusion (inclusion of a genuine subcomplex) and coimageProjection (projection
-        onto a genuine quotient complex) are always valid chain maps, independent of the chosen
-        complement, so they're built with the checked ChainMorphism constructor. kernelProjection
-        and coimageInclusion depend on that choice and are NOT guaranteed to commute with the
-        differentials in isolation (a subcomplex need not admit a complementary subcomplex in
-        general), so they're built unchecked, the same way mapping_cone_retract's auxiliary maps
-        are (see _unchecked_chain_morphism).
-
-        Only implemented for VectorSpaceF2.
+        Kernel of the chain morphism. Always well-defined, unlike kernel_coimage_split()'s
+        retraction/section: the induced differential only uses each degree's retraction as a raw
+        linear map, never requiring it to itself commute with the differentials.
 
         RETURN
-            kernel (ChainComplex): the subcomplex ker(f) of A
-            coimage (ChainComplex): the (concretely realized) quotient coim(f) = A/ker(f)
-            kernelInclusion (ChainMorphism): canonical inclusion ker(f) -> A
-            coimageInclusion (ChainMorphism): inclusion coim(f) -> A along the chosen complement
-            kernelProjection (ChainMorphism): projection A -> ker(f) along the chosen complement
-            coimageProjection (ChainMorphism): canonical quotient projection A -> coim(f)
+            inclusion (ChainMorphism): ker(f) -> source
         """
         _assert_vectorspacef2(self)
         length = len(self.source.chains)
-        kernelBases = [mod2.kernel(self.morphism(i).morphism) for i in range(length)]
+        splits = [self.morphism(i).kernel_coimage_split() for i in range(length)]
+        inclusions = [split[0] for split in splits]
+        retractions = [split[1] for split in splits]
 
-        kernel, kernelProjMats, kernelInclMats = _induced_subcomplex_with_maps(
-            kernelBases, self.source.differential, length, keepComplement=False)
-        coimage, coimageProjMats, coimageInclMats = _induced_subcomplex_with_maps(
-            kernelBases, self.source.differential, length, keepComplement=True)
+        chains = [inclusion.source for inclusion in inclusions]
+        differentials = [
+            retractions[i].times(self.source.differential(i)).times(inclusions[i + 1])
+            for i in range(length - 1)
+        ]
+        kernelComplex = ChainComplex(chains, differentials)
+        return ChainMorphism(kernelComplex, self.source, inclusions)
 
-        kernelInclusion = ChainMorphism(kernel, self.source, [
-            VectorSpaceMorphismF2(kernel.chain(i), self.source.chain(i), kernelInclMats[i].transpose())
-            for i in range(length)
-        ])
-        coimageProjection = ChainMorphism(self.source, coimage, [
-            VectorSpaceMorphismF2(self.source.chain(i), coimage.chain(i), coimageProjMats[i])
-            for i in range(length)
-        ])
-        kernelProjection = _unchecked_chain_morphism(self.source, kernel, [
-            VectorSpaceMorphismF2(self.source.chain(i), kernel.chain(i), kernelProjMats[i])
-            for i in range(length)
-        ])
-        coimageInclusion = _unchecked_chain_morphism(coimage, self.source, [
-            VectorSpaceMorphismF2(coimage.chain(i), self.source.chain(i), coimageInclMats[i].transpose())
-            for i in range(length)
-        ])
-
-        return kernel, coimage, kernelInclusion, coimageInclusion, kernelProjection, coimageProjection
-
-
-    def image_cokernel(self):
+    def image(self) -> ChainMorphism:
         """
-        Image im(f) of the chain morphism f: A -> B (f = self, B = target) together with the
-        cokernel coker(f) = B/im(f): mirrors kernel_coimage on the target side, built from the
-        per-degree image of f (row basis of f) instead of the per-degree kernel.
-
-        imageInclusion (inclusion of a genuine subcomplex) and cokernelProjection (projection
-        onto a genuine quotient complex) are always valid chain maps, independent of the chosen
-        complement, so they're built with the checked ChainMorphism constructor. imageProjection
-        and cokernelInclusion depend on that choice and are NOT guaranteed to commute with the
-        differentials in isolation, so they're built unchecked (see kernel_coimage).
-
-        Only implemented for VectorSpaceF2.
+        Image of the chain morphism. Always well-defined, mirroring kernel() - see its docstring.
 
         RETURN
-            image (ChainComplex): the subcomplex im(f) of B
-            cokernel (ChainComplex): the (concretely realized) quotient coker(f) = B/im(f)
-            imageInclusion (ChainMorphism): canonical inclusion im(f) -> B
-            cokernelInclusion (ChainMorphism): inclusion coker(f) -> B along the chosen complement
-            imageProjection (ChainMorphism): projection B -> im(f) along the chosen complement
-            cokernelProjection (ChainMorphism): canonical quotient projection B -> coker(f)
+            inclusion (ChainMorphism): im(f) -> target
         """
         _assert_vectorspacef2(self)
         length = len(self.target.chains)
-        imageBases = [mod2.row_basis(self.morphism(i).morphism.transpose()) for i in range(length)]
+        splits = [self.morphism(i).image_cokernel_split() for i in range(length)]
+        inclusions = [split[0] for split in splits]
+        retractions = [split[1] for split in splits]
 
-        image, imageProjMats, imageInclMats = _induced_subcomplex_with_maps(
-            imageBases, self.target.differential, length, keepComplement=False)
-        cokernel, cokernelProjMats, cokernelInclMats = _induced_subcomplex_with_maps(
-            imageBases, self.target.differential, length, keepComplement=True)
+        chains = [inclusion.source for inclusion in inclusions]
+        differentials = [
+            retractions[i].times(self.target.differential(i)).times(inclusions[i + 1])
+            for i in range(length - 1)
+        ]
+        imageComplex = ChainComplex(chains, differentials)
+        return ChainMorphism(imageComplex, self.target, inclusions)
 
-        imageInclusion = ChainMorphism(image, self.target, [
-            VectorSpaceMorphismF2(image.chain(i), self.target.chain(i), imageInclMats[i].transpose())
-            for i in range(length)
-        ])
-        cokernelProjection = ChainMorphism(self.target, cokernel, [
-            VectorSpaceMorphismF2(self.target.chain(i), cokernel.chain(i), cokernelProjMats[i])
-            for i in range(length)
-        ])
-        imageProjection = _unchecked_chain_morphism(self.target, image, [
-            VectorSpaceMorphismF2(self.target.chain(i), image.chain(i), imageProjMats[i])
-            for i in range(length)
-        ])
-        cokernelInclusion = _unchecked_chain_morphism(cokernel, self.target, [
-            VectorSpaceMorphismF2(cokernel.chain(i), self.target.chain(i), cokernelInclMats[i].transpose())
-            for i in range(length)
-        ])
-
-        return image, cokernel, imageInclusion, cokernelInclusion, imageProjection, cokernelProjection
-
-
-    def split_kernel_coimage(self):
+    def kernel_coimage_split(self) -> tuple[ChainMorphism, ChainMorphism, ChainMorphism, ChainMorphism]:
         """
-        kernel_coimage(), but with kernelProjection/coimageInclusion replaced by genuine, checked
-        chain morphisms r: A -> ker(f) and s: coim(f) -> A, GIVEN THE ASSUMPTION that the short
-        exact sequence 0 -> ker(f) -> A -> coim(f) -> 0 splits as chain complexes.
-
-        Writes r = r0 + w.q, where r0/q/kappa/iota are kernel_coimage()'s (possibly non-chain-map)
-        pieces and w: coim(f) -> ker(f) is a degreewise correction chosen so that the "defect"
-        delta(i) = dK(i)@r0(i+1) + r0(i)@dA(i) (which always factors through q(i+1) as
-        delta'(i) = delta(i)@iota(i+1), since kappa is a genuine chain map) is exactly cancelled:
-        dK(i)@w(i+1) + w(i)@dQ(i) = delta'(i) for every degree. This is one global linear system
-        coupling every w(i) to its neighbors w(i-1)/w(i+1) (not solvable degree-by-degree in
-        isolation), solved at once by vectorizing every w(i) (column-major) and assembling one big
-        sparse block operator via Kronecker products (vec(AXB) = (B^T kron A) vec(X)), then calling
-        toolbox.mod2_solve_particular for a particular solution - guaranteed to exist exactly when
-        the SES splits, which is exactly the hypothesis being assumed here.
-
-        s is then derived from r via s(i) = (I - kappa(i)@r(i)) @ iota(i): kappa@r is idempotent
-        (since r@kappa=I already holds regardless of w), so I-kappa@r is the projector onto a
-        complementary subcomplex of ker(f) inside A that's isomorphic to coim(f) via q; s is the
-        inverse of that isomorphism, composed with iota's inclusion back into A.
-
-        Both r and s are built through the checked ChainMorphism constructor (unlike
-        kernel_coimage()'s kernelProjection/coimageInclusion, which use _unchecked_chain_morphism)
-        - if the splitting assumption is false, mod2_solve_particular raises first (a direct,
-        specific diagnostic); if it were somehow still wrong despite that, ChainMorphism(...)'s own
-        degreewise commutativity check would catch it as a second, independent safety net.
-
-        Note on scale: mod2.inverse densifies internally, so the solve's memory cost is
-        O(rows(D_total) * rank(D_total)), and D_total's size is a *product* of adjacent per-degree
-        kernel/coimage dimensions, not a sum - fine at the scale exercised by this repo's existing
-        examples, but worth revisiting before calling this on much larger complexes.
+        Mirrors VectorSpaceMorphismF2.kernel_coimage_split() at the chain level. inclusion/
+        projection are always genuine chain maps (built like kernel()). retraction/section are
+        used as-is if they already commute, else corrected via split_short_exact_sequence() -
+        which succeeds only if 0 -> ker(f) -> A -> coim(f) -> 0 splits as chain complexes (!!).
 
         Only implemented for VectorSpaceF2.
 
         RETURN
-            kernel (ChainComplex): same as kernel_coimage()
-            coimage (ChainComplex): same as kernel_coimage()
-            kernelInclusion (ChainMorphism): same as kernel_coimage(), inclusion ker(f) -> A
-            coimageInclusion (ChainMorphism): genuine checked section coim(f) -> A of coimageProjection
-            kernelProjection (ChainMorphism): genuine checked retraction A -> ker(f) of kernelInclusion
-            coimageProjection (ChainMorphism): same as kernel_coimage(), canonical quotient A -> coim(f)
+            inclusion (ChainMorphism): ker(f) -> A
+            retraction (ChainMorphism): A -> ker(f)
+            projection (ChainMorphism): A -> coim(f), the canonical quotient
+            section (ChainMorphism): coim(f) -> A
         RAISES
-            ValueError: if the kernel-coimage short exact sequence does not split as chain complexes
+            ValueError: if the short exact sequence does not split as chain complexes
         """
         _assert_vectorspacef2(self)
-        kernel, coimage, kernelInclusion, coimageInclusion0, kernelProjection0, coimageProjection = \
-            self.kernel_coimage()
         length = len(self.source.chains)
+        splits = [self.morphism(i).kernel_coimage_split() for i in range(length)]
+        inclusions = [split[0] for split in splits]
+        retractions0 = [split[1] for split in splits]
+        projections = [split[2] for split in splits]
+        sections0 = [split[3] for split in splits]
 
-        kap  = [kernelInclusion.morphism(i).morphism for i in range(length)]
-        r0   = [kernelProjection0.morphism(i).morphism for i in range(length)]
-        q    = [coimageProjection.morphism(i).morphism for i in range(length)]
-        iota = [coimageInclusion0.morphism(i).morphism for i in range(length)]
-        dA   = [self.source.differential(i).morphism for i in range(length - 1)]
-        dK   = [kernel.differential(i).morphism for i in range(length - 1)]
-        dQ   = [coimage.differential(i).morphism for i in range(length - 1)]
-        Kdim = [c.dimension for c in kernel.chains]
-        Qdim = [c.dimension for c in coimage.chains]
-
-        # delta'(i) = (dK(i)@r0(i+1) + r0(i)@dA(i)) @ iota(i+1), for i in [0, length-1)
-        deltaPrime = [
-            toolbox.mod2_sparse((dK[i] @ r0[i + 1] + r0[i] @ dA[i]) @ iota[i + 1])
+        kernelChains = [morphism.source for morphism in inclusions]
+        coimageChains = [morphism.target for morphism in projections]
+        kernelDifferentials = [
+            retractions0[i].times(self.source.differential(i)).times(inclusions[i + 1])
             for i in range(length - 1)
         ]
+        coimageDifferentials = [
+            projections[i].times(self.source.differential(i)).times(sections0[i + 1])
+            for i in range(length - 1)
+        ]
+        kernelComplex = ChainComplex(kernelChains, kernelDifferentials)
+        coimageComplex = ChainComplex(coimageChains, coimageDifferentials)
 
-        # Unknowns w(i): K_i x Q_i, flattened column-major, concatenated over i=0..length-1.
-        sizes = [Kdim[i] * Qdim[i] for i in range(length)]
-        offsets = [0]
-        for size in sizes:
-            offsets.append(offsets[-1] + size)
-        totalVars = offsets[-1]
-
-        # Equation i (i=0..length-2): dK(i)@w(i+1) + w(i)@dQ(i) = delta'(i)
-        #   vec(dK(i)@w(i+1)) = kron(I_{Q_{i+1}}, dK(i)) @ vec(w(i+1))   -- writes into w(i+1)'s slot
-        #   vec(w(i)@dQ(i))   = kron(dQ(i)^T, I_{K_i})   @ vec(w(i))    -- writes into w(i)'s slot
-        # Degree 0 only ever appears via its w(i) slot (equation i=0); degree length-1 only ever
-        # appears via its w(i+1) slot (equation i=length-2) - boundaries fall out of the range
-        # bounds automatically, no special-casing needed.
-        rowBlocks, rhsBlocks = [], []
-        for i in range(length - 1):
-            rowSize = Kdim[i] * Qdim[i + 1]
-            coeffNext = kron(eye(Qdim[i + 1], format="csr", dtype=int), dK[i], format="csr")
-            coeffCur = kron(dQ[i].transpose(), eye(Kdim[i], format="csr", dtype=int), format="csr")
-            row = csr_matrix((rowSize, totalVars), dtype=int).tolil()
-            row[:, offsets[i + 1]:offsets[i + 2]] = coeffNext
-            row[:, offsets[i]:offsets[i + 1]] = coeffCur
-            rowBlocks.append(toolbox.mod2_sparse(row.tocsr()))
-            rhsBlocks.append(deltaPrime[i].reshape((rowSize, 1), order="F"))
-
-        D_total = vstack(rowBlocks, format="csr") if rowBlocks else csr_matrix((0, totalVars), dtype=int)
-        rhs = vstack(rhsBlocks, format="csr") if rhsBlocks else csr_matrix((0, 1), dtype=int)
+        inclusion = ChainMorphism(kernelComplex, self.source, inclusions)
+        projection = ChainMorphism(self.source, coimageComplex, projections)
 
         try:
-            xVec = toolbox.mod2_solve_particular(D_total, rhs)
-        except ValueError as exc:
-            raise ValueError(
-                "split_kernel_coimage(): the kernel-coimage short exact sequence does not split "
-                "as chain complexes - no chain-map retraction/section exists."
-            ) from exc
+            retraction = ChainMorphism(self.source, kernelComplex, retractions0)
+            section = ChainMorphism(coimageComplex, self.source, sections0)
+        except ValueError:
+            retraction, section = split_short_exact_sequence(inclusion, retractions0, projection, sections0)
+        return inclusion, retraction, projection, section
 
-        w = [
-            xVec[offsets[i]:offsets[i + 1], :].reshape((Kdim[i], Qdim[i]), order="F")
-            for i in range(length)
-        ]
-        r = [toolbox.mod2_sparse(r0[i] + w[i] @ q[i]) for i in range(length)]
-
-        kernelProjection = ChainMorphism(self.source, kernel, [
-            VectorSpaceMorphismF2(self.source.chain(i), kernel.chain(i), r[i]) for i in range(length)
-        ])
-
-        e = [
-            toolbox.mod2_sparse(eye(kap[i].shape[0], format="csr", dtype=int) - kap[i] @ r[i])
-            for i in range(length)
-        ]
-        s = [toolbox.mod2_sparse(e[i] @ iota[i]) for i in range(length)]
-
-        coimageInclusion = ChainMorphism(coimage, self.source, [
-            VectorSpaceMorphismF2(coimage.chain(i), self.source.chain(i), s[i]) for i in range(length)
-        ])
-
-        return kernel, coimage, kernelInclusion, coimageInclusion, kernelProjection, coimageProjection
-
-
-    def split_image_cokernel(self):
+    def image_cokernel_split(self) -> tuple[ChainMorphism, ChainMorphism, ChainMorphism, ChainMorphism]:
         """
-        image_cokernel(), but with imageProjection/cokernelInclusion replaced by genuine, checked
-        chain morphisms r: B -> im(f) and s: coker(f) -> B, GIVEN THE ASSUMPTION that the short
-        exact sequence 0 -> im(f) -> B -> coker(f) -> 0 splits as chain complexes.
-
-        Mirrors split_kernel_coimage() exactly, with source/A/ker(f)/coim(f) replaced by
-        target/B/im(f)/coker(f) respectively - image_cokernel()'s imageProjection/cokernelInclusion
-        satisfy the same biorthogonality identities as kernel_coimage()'s kernelProjection/
-        coimageInclusion, so the same defect-cancellation argument (solving one global sparse
-        linear system via toolbox.mod2_solve_particular, see split_kernel_coimage()'s docstring
-        for the full derivation) applies verbatim under this relabeling.
+        Mirrors kernel_coimage_split() on the target side (B = self.target, not self.source) -
+        splits only if 0 -> im(f) -> B -> coker(f) -> 0 splits as chain complexes (!!).
 
         Only implemented for VectorSpaceF2.
 
         RETURN
-            image (ChainComplex): same as image_cokernel()
-            cokernel (ChainComplex): same as image_cokernel()
-            imageInclusion (ChainMorphism): same as image_cokernel(), inclusion im(f) -> B
-            cokernelInclusion (ChainMorphism): genuine checked section coker(f) -> B of cokernelProjection
-            imageProjection (ChainMorphism): genuine checked retraction B -> im(f) of imageInclusion
-            cokernelProjection (ChainMorphism): same as image_cokernel(), canonical quotient B -> coker(f)
+            inclusion (ChainMorphism): im(f) -> B
+            retraction (ChainMorphism): B -> im(f)
+            projection (ChainMorphism): B -> coker(f), the canonical quotient
+            section (ChainMorphism): coker(f) -> B
         RAISES
-            ValueError: if the image-cokernel short exact sequence does not split as chain complexes
+            ValueError: if the short exact sequence does not split as chain complexes
         """
         _assert_vectorspacef2(self)
-        image, cokernel, imageInclusion, cokernelInclusion0, imageProjection0, cokernelProjection = \
-            self.image_cokernel()
         length = len(self.target.chains)
+        splits = [self.morphism(i).image_cokernel_split() for i in range(length)]
+        inclusions = [split[0] for split in splits]
+        retractions0 = [split[1] for split in splits]
+        projections = [split[2] for split in splits]
+        sections0 = [split[3] for split in splits]
 
-        kap  = [imageInclusion.morphism(i).morphism for i in range(length)]
-        r0   = [imageProjection0.morphism(i).morphism for i in range(length)]
-        q    = [cokernelProjection.morphism(i).morphism for i in range(length)]
-        iota = [cokernelInclusion0.morphism(i).morphism for i in range(length)]
-        dB   = [self.target.differential(i).morphism for i in range(length - 1)]
-        dIm  = [image.differential(i).morphism for i in range(length - 1)]
-        dCok = [cokernel.differential(i).morphism for i in range(length - 1)]
-        Imdim = [c.dimension for c in image.chains]
-        Cokdim = [c.dimension for c in cokernel.chains]
-
-        # delta'(i) = (dIm(i)@r0(i+1) + r0(i)@dB(i)) @ iota(i+1), for i in [0, length-1)
-        deltaPrime = [
-            toolbox.mod2_sparse((dIm[i] @ r0[i + 1] + r0[i] @ dB[i]) @ iota[i + 1])
+        imageChains = [morphism.source for morphism in inclusions]
+        cokernelChains = [morphism.target for morphism in projections]
+        imageDifferentials = [
+            retractions0[i].times(self.target.differential(i)).times(inclusions[i + 1])
             for i in range(length - 1)
         ]
+        cokernelDifferentials = [
+            projections[i].times(self.target.differential(i)).times(sections0[i + 1])
+            for i in range(length - 1)
+        ]
+        imageComplex = ChainComplex(imageChains, imageDifferentials)
+        cokernelComplex = ChainComplex(cokernelChains, cokernelDifferentials)
 
-        # Unknowns w(i): Im_i x Cok_i, flattened column-major, concatenated over i=0..length-1.
-        sizes = [Imdim[i] * Cokdim[i] for i in range(length)]
-        offsets = [0]
-        for size in sizes:
-            offsets.append(offsets[-1] + size)
-        totalVars = offsets[-1]
-
-        # Equation i (i=0..length-2): dIm(i)@w(i+1) + w(i)@dCok(i) = delta'(i)
-        rowBlocks, rhsBlocks = [], []
-        for i in range(length - 1):
-            rowSize = Imdim[i] * Cokdim[i + 1]
-            coeffNext = kron(eye(Cokdim[i + 1], format="csr", dtype=int), dIm[i], format="csr")
-            coeffCur = kron(dCok[i].transpose(), eye(Imdim[i], format="csr", dtype=int), format="csr")
-            row = csr_matrix((rowSize, totalVars), dtype=int).tolil()
-            row[:, offsets[i + 1]:offsets[i + 2]] = coeffNext
-            row[:, offsets[i]:offsets[i + 1]] = coeffCur
-            rowBlocks.append(toolbox.mod2_sparse(row.tocsr()))
-            rhsBlocks.append(deltaPrime[i].reshape((rowSize, 1), order="F"))
-
-        D_total = vstack(rowBlocks, format="csr") if rowBlocks else csr_matrix((0, totalVars), dtype=int)
-        rhs = vstack(rhsBlocks, format="csr") if rhsBlocks else csr_matrix((0, 1), dtype=int)
+        inclusion = ChainMorphism(imageComplex, self.target, inclusions)
+        projection = ChainMorphism(self.target, cokernelComplex, projections)
 
         try:
-            xVec = toolbox.mod2_solve_particular(D_total, rhs)
-        except ValueError as exc:
-            raise ValueError(
-                "split_image_cokernel(): the image-cokernel short exact sequence does not split "
-                "as chain complexes - no chain-map retraction/section exists."
-            ) from exc
-
-        w = [
-            xVec[offsets[i]:offsets[i + 1], :].reshape((Imdim[i], Cokdim[i]), order="F")
-            for i in range(length)
-        ]
-        r = [toolbox.mod2_sparse(r0[i] + w[i] @ q[i]) for i in range(length)]
-
-        imageProjection = ChainMorphism(self.target, image, [
-            VectorSpaceMorphismF2(self.target.chain(i), image.chain(i), r[i]) for i in range(length)
-        ])
-
-        e = [
-            toolbox.mod2_sparse(eye(kap[i].shape[0], format="csr", dtype=int) - kap[i] @ r[i])
-            for i in range(length)
-        ]
-        s = [toolbox.mod2_sparse(e[i] @ iota[i]) for i in range(length)]
-
-        cokernelInclusion = ChainMorphism(cokernel, self.target, [
-            VectorSpaceMorphismF2(cokernel.chain(i), self.target.chain(i), s[i]) for i in range(length)
-        ])
-
-        return image, cokernel, imageInclusion, cokernelInclusion, imageProjection, cokernelProjection
-
+            retraction = ChainMorphism(self.target, imageComplex, retractions0)
+            section = ChainMorphism(cokernelComplex, self.target, sections0)
+        except ValueError:
+            retraction, section = split_short_exact_sequence(inclusion, retractions0, projection, sections0)
+        return inclusion, retraction, projection, section
 
     def cone(self) -> ChainComplex:
         """
         Mapping cone of the chain complex morphism f: C -> D:
             objects: MC(f)_i = D_i (+) C_{i-1}
             differentials d_{MC(f),i} = [[d_{D,i}, f_i], [0, d_{C,i-1}]]
-        D first, C second (matching Grid's row order, where the row carrying the connecting map
-        f sits below the row it maps into) - not the other convention some texts use.
-        Source and target may have any number of degrees; degrees past either complex's own range are treated as the
-        zero chain, so e.g. if target is longer than
-        source, the "extra" trailing degrees are pure target with no C contribution.
 
         RETURN
             complex (ChainComplex): mapping cone chain complex of f
@@ -1174,9 +823,33 @@ class ChainMorphism(Morphism):
                 (0, 1): self.morphism(k),
                 (1, 1): self.source.differential(k - 1),
             }
-            differentials.append(_block_morphism(morphismCls, sourceBlocks, targetBlocks, entries))
+            differentials.append(morphismCls._block_morphism(sourceBlocks, targetBlocks, entries))
 
-        return _rebuild(type(self.source), ChainComplex, chains, differentials)
+        return ChainComplex(chains, differentials)
 
-    
 
+    def cone_homotopy(self) -> "HomotopyEquivalence":
+        """
+        Computes the canonical homotopy equivalence cone(f) ~ ker(f)[-1] (+) coker(f).
+
+        RETURN  
+            homEquiv (HomotopyEquivalence): homotopy equivalence cone(f) ~ ker(f)[-1] (+) coker(f)
+        """
+        from ..homotopy.homotopy import HomotopyEquivalence
+        from ..homotopy.grid import Grid
+
+        C = self.source
+        D = self.target
+
+        grid = {
+            (2, 3): [D.chain(2), 0, D.differential(1), 0, 0], 
+            (2, 2): [D.chain(1), 0, D.differential(0), 0, 0], 
+            (2, 1): [D.chain(0), 0, 0, 0, 0], 
+            (3, 2): [C.chain(1), self.morphism(1), C.differential(0), 0, 0], 
+            (3, 1): [C.chain(0), self.morphism(0), 0, 0, 0]
+        }
+
+        X = Grid(grid)
+        sdr = X.apply_hpl()
+
+        

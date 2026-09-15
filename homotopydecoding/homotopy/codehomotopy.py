@@ -8,7 +8,7 @@ from ..category.chaincomplex import *
 from ..category.vectorspacef2 import *
 from .grid import *
 from .homotopy import *
-from ..code.quantumcode import ToricCode
+from ..code.quantumcode import ToricCode, ColorCode
 from ..code.classiccode import RepititionCode, HammingCode
 
 
@@ -27,7 +27,7 @@ def fttcTOtc(distance: int, length: int):
     tcZeroHom = HomotopySectionRetraction.zero(tcId, tcId)
 
     rep = RepititionCode(length).complex.dual()
-    repHom = HomotopySectionRetraction(*rep.canonical_homotopy_data())
+    repHom = rep.sdr()
 
     homSec = tcZeroHom.otimes(repHom)
 
@@ -44,7 +44,7 @@ def fttcTOrep(distance: int, length: int):
             repetition code
     """
     tc = ToricCode(distance, distance).complex
-    tcHom = HomotopySectionRetraction(*tc.canonical_homotopy_data())
+    tcHom = tc.sdr()
 
     rep = RepititionCode(length).complex
     repId = ChainMorphism.identity(rep)
@@ -68,7 +68,7 @@ def tchammingdualTOtc(distance: int):
     tcZeroHom = HomotopySectionRetraction.zero(tcId, tcId)
 
     hammingT = HammingCode().complex.dual()
-    hammingHomSec = HomotopySectionRetraction(*hammingT.canonical_homotopy_data())
+    hammingHomSec = hammingT.sdr()
 
     homSec = tcZeroHom.otimes(hammingHomSec)
 
@@ -83,7 +83,7 @@ def tchammingTOhamming(distance: int):
         homSec (HomotopySectionRetration): homotopy section retraction from toric code tensor hamming code to hamming code
     """
     tc = ToricCode(distance, distance).complex 
-    tcHom = HomotopySectionRetraction(*tc.canonical_homotopy_data())
+    tcHom = tc.sdr()
 
     hamming = HammingCode()
     hammingId = ChainMorphism.identity(hamming.complex)
@@ -788,7 +788,7 @@ def mcTOcoker(distance: int):
     tc = ToricCode(distance, distance).complex
     H = tc.differential(0).morphism.toarray()
 
-    logOp = tc._homology_representatives(1).toarray()[0]
+    logOp = tc.homology_inclusion(1).morphism.transpose().toarray()[0]
     dimA1 = len(np.nonzero(logOp)[0])
     suppLogOp = np.nonzero(logOp)[0]
 
@@ -817,6 +817,94 @@ def mcTOcoker(distance: int):
 
 
 # Ide's homologiccal measurement of the color code
+def python(distance: int):
+    """
+    Translates the cone describing the measurement of a logical operator of the color code to a 
+    cone on the toric code.
+
+    PARAMETER
+        distance (int): distance size of the color code
+    RETURN 
+        homSec (HomotopySectionRetraction): cone(A_log -> cc) ~ cone(A -> cc -> tc (+) tc)
+    """
+    # read in data
+    homSecCCtoTC, _, _ = ccTOtc(distance)
+    cc = homSecCCtoTC.section.source
+    tc = homSecCCtoTC.section.target
+    pcm = cc.differential(0).morphism.toarray()
+    g = homSecCCtoTC.section
+    gPrime = homSecCCtoTC.retraction
+    homotopy = homSecCCtoTC.homotopy
+
+    def homotopyAt(k):
+        if 0 <= k < len(homotopy):
+            return homotopy[k]
+        return VectorSpaceMorphismF2.zero(cc.chain(k), cc.chain(k + 1))
+
+    # logical operator
+    logOp = cc.homology_inclusion(1).morphism.transpose().toarray()[0]
+    dimA1 = len(np.nonzero(logOp)[0])
+    suppLogOp = np.nonzero(logOp)[0]
+
+    imageLogOp = (pcm @ logOp)
+    dimA0 = len(np.nonzero(imageLogOp)[0])
+    suppImageLogOp = np.nonzero(imageLogOp)[0]
+
+    # auxilary system
+    A0 = VectorSpaceF2(dimA0)
+    A1 = VectorSpaceF2(dimA1)
+    pcmRes = pcm[np.ix_(suppImageLogOp, suppLogOp)]
+    A = ChainComplex([A0, A1], [VectorSpaceMorphismF2(A1, A0, pcmRes)])
+
+    # morphism
+    f0 = VectorSpaceMorphismF2(A0, cc.chain(0), np.eye(cc.chain(0).dimension)[:, suppImageLogOp])
+    f1 = VectorSpaceMorphismF2(A1, cc.chain(1), np.eye(cc.chain(1).dimension)[:, suppLogOp])
+    f = ChainMorphism(A, cc, [f0, f1])
+    gf = g.times(f)
+
+    # cone(f) and cone(g.f): cone(h)_i = h.target_i (+) h.source_{i-1}
+    coneF = f.cone()
+    coneGF = gf.cone()
+    length = max(len(coneF.chains), len(coneGF.chains))
+
+    # section = u = [[g, 0], [0, id_A]]: cone(f) -> cone(g.f)
+    sectionList = [
+        VectorSpaceMorphismF2._block_morphism(
+            [cc.chain(i), A.chain(i - 1)], [tc.chain(i), A.chain(i - 1)],
+            {(0, 0): g.morphism(i), (1, 1): VectorSpaceMorphismF2.identity(A.chain(i - 1))},
+        )
+        for i in range(length)
+    ]
+    section = ChainMorphism(coneF, coneGF, sectionList)
+
+    # retraction = w.v = [[g', h.f], [0, id_A]]: cone(g.f) -> cone(f) 
+    retractionList = [
+        VectorSpaceMorphismF2._block_morphism(
+            [tc.chain(i), A.chain(i - 1)], [cc.chain(i), A.chain(i - 1)],
+            {
+                (0, 0): gPrime.morphism(i),
+                (0, 1): homotopyAt(i - 1).times(f.morphism(i - 1)),
+                (1, 1): VectorSpaceMorphismF2.identity(A.chain(i - 1)),
+            },
+        )
+        for i in range(length)
+    ]
+    retraction = ChainMorphism(coneGF, coneF, retractionList)
+
+    # Homotopy = H = [[h, 0], [0, 0]]: cone(f) -> cone(f)[1], witnessing cone(f) ~ cone(g.f)
+    Homotopy = [
+        VectorSpaceMorphismF2._block_morphism(
+            [cc.chain(i), A.chain(i - 1)], [cc.chain(i + 1), A.chain(i)],
+            {(0, 0): homotopyAt(i)},
+        )
+        for i in range(len(coneF.chains) - 1)
+    ]
+
+    homSec = HomotopySectionRetraction(section, retraction, Homotopy)
+
+    return homSec
+    
+
 def ccmcTOtccoker(distance: int):
     """
     PARAMETERS 

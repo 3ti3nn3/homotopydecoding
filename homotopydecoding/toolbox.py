@@ -49,10 +49,10 @@ def mod2_solve_particular(D, B):
 
 	ldpc.mod2 has no generic Dx=b solver for the rank-deficient/non-square case (only inverse(),
 	which needs full column rank), so this is assembled from mod2.pivot_rows + mod2.inverse, the
-	same idiom already used by algorithms.py's MatrixInversion and _induced_subcomplex_with_maps:
-	mod2.pivot_rows(D.T) picks an independent set of D's columns (pivot_rows returns row indices
-	of whatever it's given, and row_basis's own pcm[pivot_rows(pcm), :] confirms that), giving a
-	full-column-rank D_S = D[:, columns] that mod2.inverse can left-invert (L @ D_S == I). Then
+	same idiom already used by algorithms.py's MatrixInversion: mod2.pivot_rows(D.T) picks an
+	independent set of D's columns (pivot_rows returns row indices of whatever it's given, and
+	row_basis's own pcm[pivot_rows(pcm), :] confirms that), giving a full-column-rank
+	D_S = D[:, columns] that mod2.inverse can left-invert (L @ D_S == I). Then
 	X[columns, :] = L @ B satisfies D_S @ X[columns,:] == B whenever B = D_S @ y for some y,
 	since L @ B = L @ D_S @ y = y.
 

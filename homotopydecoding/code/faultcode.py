@@ -18,7 +18,7 @@ class FaultComplex(Code):
         """
         self.qCode = qCode
 
-        repT = RepititionChain(l).dual()
+        repT = RepititionCode(l).complex.dual()
         faultComplex = qCode.complex.otimes(repT)
         n = faultComplex.chain(1).dimension
         k = faultComplex.homology(1).dimension

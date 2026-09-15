@@ -1,6 +1,6 @@
 from __future__ import annotations
 from ..category.category import *
-from ..category.chaincomplex import ChainComplex, ChainMorphism, _block_morphism, _fold_oplus
+from ..category.chaincomplex import ChainComplex, ChainMorphism
 from .homotopy import HomotopySectionRetraction, SpecialDeformationRetract
 from .perturbation import Perturbation
 from ..category.laurentring import LaurentRingMorphism
@@ -256,7 +256,7 @@ class Grid():
 		"""
 		X_k = (+) over the 4 rows (y=3,2,1,0) of the object sitting at total degree k in that row.
 		"""
-		return _fold_oplus([self._object_at((k - row, row)) for row in _ROWS_DESC])
+		return Object.fold_oplus([self._object_at((k - row, row)) for row in _ROWS_DESC])
 
 	def _total_differential(self, k: int, kPrev: int, diagonalOnly: bool) -> Morphism:
 		"""
@@ -279,7 +279,7 @@ class Grid():
 				elif not diagonalOnly and 0 < dIndex <= 3:
 					entries[(rowIndex, colIndex)] = self._morphism_at((k - ySource, ySource), dIndex)
 
-		return _block_morphism(morphismCls, sourceBlocks, targetBlocks, entries)
+		return morphismCls._block_morphism(sourceBlocks, targetBlocks, entries)
 
 	def _total_complex(self, diagonalOnly: bool) -> ChainComplex:
 		totalDegrees = self._total_degrees()
@@ -376,7 +376,7 @@ class Grid():
 				continue
 			rowComplexes[row] = self.rows(row)
 			rowStart[row] = bounds[0]
-			rowHomotopy[row] = rowComplexes[row].canonical_homotopy()
+			rowHomotopy[row] = rowComplexes[row].sdr().homotopy
 
 		def component(x, y, kind):
 			if y not in rowComplexes:
@@ -438,7 +438,7 @@ class Grid():
 
 		totalDegrees = self._total_degrees()
 		YpartsByDegree = {k: [Yobj_at(k - row, row) for row in _ROWS_DESC] for k in totalDegrees}
-		Ychains = [_fold_oplus(YpartsByDegree[k]) for k in totalDegrees]
+		Ychains = [Object.fold_oplus(YpartsByDegree[k]) for k in totalDegrees]
 		if morphismCls is SymbolicMorphism:
 			# MatrixMorphism.zero_blocks (not morphismCls.zero) for the symbolic case: these
 			# differentials get .plus()-ed with real MatrixMorphism entries in

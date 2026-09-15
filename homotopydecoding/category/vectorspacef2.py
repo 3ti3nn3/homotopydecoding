@@ -65,13 +65,6 @@ class VectorSpaceMorphismF2(Morphism):
             raise ValueError("source and target must be VectorSpaceF2.")
         self.source = source
         self.target = target
-        # uint8 is enough: every morphism is reduced mod 2 right below, and mod-2^k arithmetic
-        # (here k=8) always preserves the mod-2 residue, so uint8 overflow/wraparound in
-        # downstream matmuls (composition, kron, etc.) never affects the final mod-2 result.
-        # (int8 would work numerically too, but ldpc.mod2.kernel() always returns uint8
-        # regardless of input dtype while row_basis() preserves it, and vstack()-ing an int8
-        # array with a uint8 one - as chaincomplex._homology_representatives does - promotes to
-        # int16, which ldpc's internal dtype whitelist rejects; uint8 keeps both sides matching.)
         self._morphism = toolbox.mod2_sparse(csr_matrix(morphism, dtype=np.uint8))
         self._check_shape()
 
@@ -145,6 +138,12 @@ class VectorSpaceMorphismF2(Morphism):
     def is_empty(self) -> bool:
         return self.source.dimension == 0 or self.target.dimension == 0
 
+    def dual(self) -> VectorSpaceMorphismF2:
+        """
+        Dual map f^*: target^* -> source^*, represented by the transpose of the morphism.
+        """
+        return VectorSpaceMorphismF2(self.target.dual(), self.source.dual(), self.morphism.transpose())
+
     def kernel(self) -> VectorSpaceMorphismF2:
         """
         Inclusion iota: Ker(f) -> source of the kernel of the morphism.
@@ -161,30 +160,54 @@ class VectorSpaceMorphismF2(Morphism):
         imageObj = VectorSpaceF2(imageBasis.shape[0])
         return VectorSpaceMorphismF2(imageObj, self.target, imageBasis.transpose())
 
-    def cokernel(self) -> VectorSpaceMorphismF2:
+    def kernel_coimage_split(self) -> tuple[VectorSpaceMorphismF2, VectorSpaceMorphismF2, VectorSpaceMorphismF2, VectorSpaceMorphismF2]:
         """
-        Projection pi: target -> Coker(f) = target / Im(f).
-        """
-        imageBasis = mod2.row_basis(self.morphism.transpose())
-        complement = mod2.row_complement_basis(imageBasis)
-        cokernelObj = VectorSpaceF2(complement.shape[0])
-        fullBasisInv = mod2.inverse(vstack((imageBasis, complement)))
-        projection = fullBasisInv.transpose()[imageBasis.shape[0]:, :]
-        return VectorSpaceMorphismF2(self.target, cokernelObj, projection)
+        Computes ker(f) and coim(f) = A/ker(f) together with a chosen retraction of the kernel's
+        inclusion and a chosen section of the coimage's canonical projection.
 
-    def coimage(self) -> VectorSpaceMorphismF2:
-        """
-        Projection pi: source -> Coim(f) = source / Ker(f).
+        RETURNS
+            inclusion (VectorSpaceMorphismF2): ker(f) -> A
+            retraction (VectorSpaceMorphismF2): A -> ker(f), a left-inverse of inclusion
+            projection (VectorSpaceMorphismF2): A -> coim(f), the canonical quotient projection
+            section (VectorSpaceMorphismF2): coim(f) -> A, a right-inverse of projection
         """
         kernelBasis = mod2.kernel(self.morphism)
         complement = mod2.row_complement_basis(kernelBasis)
+        kernelObj = VectorSpaceF2(kernelBasis.shape[0])
         coimageObj = VectorSpaceF2(complement.shape[0])
-        fullBasisInv = mod2.inverse(vstack((kernelBasis, complement)))
-        projection = fullBasisInv.transpose()[kernelBasis.shape[0]:, :]
-        return VectorSpaceMorphismF2(self.source, coimageObj, projection)
 
-    def dual(self) -> VectorSpaceMorphismF2:
+        fullBasisInv = mod2.inverse(vstack((kernelBasis, complement)))
+        retractionMat = fullBasisInv.transpose()[:kernelBasis.shape[0], :]
+        projectionMat = fullBasisInv.transpose()[kernelBasis.shape[0]:, :]
+
+        inclusion = VectorSpaceMorphismF2(kernelObj, self.source, kernelBasis.transpose())
+        retraction = VectorSpaceMorphismF2(self.source, kernelObj, retractionMat)
+        projection = VectorSpaceMorphismF2(self.source, coimageObj, projectionMat)
+        section = VectorSpaceMorphismF2(coimageObj, self.source, complement.transpose())
+        return inclusion, retraction, projection, section
+
+    def image_cokernel_split(self) -> tuple[VectorSpaceMorphismF2, VectorSpaceMorphismF2, VectorSpaceMorphismF2, VectorSpaceMorphismF2]:
         """
-        Dual map f^*: target^* -> source^*, represented by the transpose of the morphism.
+        Computes im(f) and coker(f) = B/im(f) together with a chosen retraction of the image's
+        inclusion and a chosen section of the cokernel's canonical projection.
+
+        RETURNS
+            inclusion (VectorSpaceMorphismF2): im(f) -> B
+            retraction (VectorSpaceMorphismF2): B -> im(f), a left-inverse of inclusion
+            projection (VectorSpaceMorphismF2): B -> coker(f), the canonical quotient projection
+            section (VectorSpaceMorphismF2): coker(f) -> B, a right-inverse of projection
         """
-        return VectorSpaceMorphismF2(self.target.dual(), self.source.dual(), self.morphism.transpose())
+        imageBasis = mod2.row_basis(self.morphism.transpose())
+        complement = mod2.row_complement_basis(imageBasis)
+        imageObj = VectorSpaceF2(imageBasis.shape[0])
+        cokernelObj = VectorSpaceF2(complement.shape[0])
+
+        fullBasisInv = mod2.inverse(vstack((imageBasis, complement)))
+        retractionMat = fullBasisInv.transpose()[:imageBasis.shape[0], :]
+        projectionMat = fullBasisInv.transpose()[imageBasis.shape[0]:, :]
+
+        inclusion = VectorSpaceMorphismF2(imageObj, self.target, imageBasis.transpose())
+        retraction = VectorSpaceMorphismF2(self.target, imageObj, retractionMat)
+        projection = VectorSpaceMorphismF2(self.target, cokernelObj, projectionMat)
+        section = VectorSpaceMorphismF2(cokernelObj, self.target, complement.transpose())
+        return inclusion, retraction, projection, section

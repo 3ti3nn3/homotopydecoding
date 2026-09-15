@@ -4,10 +4,10 @@ from ..category.chaincomplex import ChainComplex
 from .codes import Code
 
 
-class RepititionChain(ChainComplex):
+class RepititionCode(Code):
     """
-    Class to define the chain complex of the repitition code, a classical error correction code.
-    """
+	Class to define the repition code, a classical error correction code.
+	"""
     def __init__(self, n):
         """
         PARAMETERS
@@ -18,54 +18,8 @@ class RepititionChain(ChainComplex):
             H[check, check] = 1
             H[check, check + 1] = 1
         C0, C1 = VectorSpaceF2(n - 1), VectorSpaceF2(n)
-        super().__init__([C0, C1], [VectorSpaceMorphismF2(C1, C0, H)])
-
-
-class RepititionDangChain(ChainComplex):
-    """
-    Class to define the chain complex of the repitition code, a classical error correction code.
-    """
-    def __init__(self, n):
-        """
-        PARAMETERS
-            n (int): number of qubits
-        """
-        H = np.zeros((n, n), dtype=np.int64)
-        for check in range(n-1):
-            H[check, check] = 1
-            H[check + 1, check] = 1
-        H[n - 1 , n - 1] = 1
-        C0, C1 = VectorSpaceF2(n), VectorSpaceF2(n)
-        super().__init__([C0, C1], [VectorSpaceMorphismF2(C1, C0, H)])
-
-
-class RepititionCyclicChain(ChainComplex):
-    """
-    Class to define the chain complex of the repitition code with cyclic boundary conditions.
-    """
-    def __init__(self, n):
-        """
-        PARAMETERS
-            n (int): number of qubits
-        """
-        H = np.zeros((n, n), dtype=np.int64)
-        for check in range(n):
-            H[check, check] = 1
-            H[(check + 1) % n, check] = 1
-        C0, C1 = VectorSpaceF2(n), VectorSpaceF2(n)
-        super().__init__([C0, C1], [VectorSpaceMorphismF2(C1, C0, H)])
-    
-
-class RepititionCode(Code):
-    """
-	Class to define the repition code, a classical error correction code.
-	"""
-    def __init__(self, n):
-        """
-        PARAMETERS
-            n (int): number of qubits
-        """
-        super().__init__(n, 1, n, 1, RepititionChain(n))
+        complex = ChainComplex([C0, C1], [VectorSpaceMorphismF2(C1, C0, H)])
+        super().__init__(n, 1, n, 1, complex)
 
     def __repr__(self):
         return f"Repitition code [[{self.n}, {self.k}, {self.d}]]"
@@ -80,7 +34,14 @@ class RepititionDangCode(Code):
         PARAMETERS
             n (int): number of qubits
         """
-        super().__init__(n, 0, 0, 1, RepititionDangChain(n))
+        H = np.zeros((n, n), dtype=np.int64)
+        for check in range(n-1):
+            H[check, check] = 1
+            H[check + 1, check] = 1
+        H[n - 1 , n - 1] = 1
+        C0, C1 = VectorSpaceF2(n), VectorSpaceF2(n)
+        complex = ChainComplex([C0, C1], [VectorSpaceMorphismF2(C1, C0, H)])
+        super().__init__(n, 0, 0, 1, complex)
 
     def __repr__(self):
         return f"Dangeling Repitition code [[{self.n}, {self.k}, {self.d}]]"
@@ -95,7 +56,13 @@ class RepititionCyclicCode(Code):
         PARAMETERS
             n (int): number of qubits
         """
-        super().__init__(n, 1, n, 1, RepititionCyclicChain(n))
+        H = np.zeros((n, n), dtype=np.int64)
+        for check in range(n):
+            H[check, check] = 1
+            H[(check + 1) % n, check] = 1
+        C0, C1 = VectorSpaceF2(n), VectorSpaceF2(n)
+        complex = ChainComplex([C0, C1], [VectorSpaceMorphismF2(C1, C0, H)])
+        super().__init__(n, 1, n, 1, complex)
 
     def __repr__(self):
         return f"Cyclic Repitition code [[{self.n}, {self.k}, {self.d}]]"

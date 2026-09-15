@@ -1,6 +1,7 @@
 from .codes import Code, CodeFamily
 from .classiccode import *
 from scipy.sparse import csr_matrix
+from ..category.laurentring import *
 
 
 class SurfaceCode(Code):
@@ -21,8 +22,8 @@ class SurfaceCode(Code):
             l1 (int): length of the surface code
             l2 (int): width of the surface code
         """
-        rep1 = RepititionChain(l1)
-        rep2 = RepititionChain(l2)
+        rep1 = RepititionCode(l1).complex
+        rep2 = RepititionCode(l2).complex
         complex = rep1.otimes(rep2.dual())
         super().__init__(complex.chain(1).dimension, 1, l1, 1, complex)
     
@@ -48,11 +49,11 @@ class SurfaceSmoothCode(Code):
             l1 (int): length of the surface code
             l2 (int): width of the surface code
         """
-        rep1 = RepititionChain(l1)
-        rep2 = RepititionChain(l2)
+        rep1 = RepititionCode(l1).complex
+        rep2 = RepititionCode(l2).complex
         complex = rep1.otimes(rep2)
         super().__init__(complex.chain(1).dimension, 0, 0, 1, complex)
-    
+
     def __repr__(self):
         return f"Surface code [[{self.n}, {self.k}, {self.d}]] with smooth boundary conditions"
 
@@ -75,8 +76,8 @@ class SurfaceRoughCode(Code):
             l1 (int): length of the surface code
             l2 (int): width of the surface code
         """
-        rep1 = RepititionChain(l1)
-        rep2 = RepititionChain(l2)
+        rep1 = RepititionCode(l1).complex
+        rep2 = RepititionCode(l2).complex
         rep1Dual = rep1.dual()
         rep2Dual = rep2.dual()
         complex = rep1Dual.otimes(rep2Dual)
@@ -104,8 +105,8 @@ class ToricCode(Code):
             l1 (int): length of the toric code
             l2 (int): width of the toric code
         """
-        rep1 = RepititionCyclicChain(l1)
-        rep2 = RepititionCyclicChain(l2)
+        rep1 = RepititionCyclicCode(l1).complex
+        rep2 = RepititionCyclicCode(l2).complex
         complex = rep1.otimes(rep2)
         super().__init__(complex.chain(1).dimension, 2, min(l1, l2), 1, complex)
     
@@ -187,3 +188,38 @@ class ToricCodeFamily(CodeFamily):
     
     def __repr__(self):
         return f"Code family of Toric Code {[[(code.n, code.k, code.d)] for code in self.codes]}"
+
+
+class ColorCode(Code):
+    """
+    Class to define the 2-dimensional color code with periodic boundary condition.
+    """
+    def __init__(self, xSize: int, ySize: int):
+        """
+        PARAMETERS
+            xSize (int): size of the color code in x direction, must be dividable by 3
+            ySize (int): size of the color code in y direction, must be dividable by 3
+        """
+        assert xSize % 3 == 0, "Size in x direction must be dividable by 3."
+        assert ySize % 3 == 0, "Size in y direction must be dividable by 3."
+
+        x, y = sympy.symbols('x y')
+        
+        R = LaurentRing(2, [xSize, ySize], 1)
+        R2 = LaurentRing(2, [xSize, ySize], 2)
+
+        dCC2 = LaurentRingMorphism(R, R2, sympy.Matrix([
+            [1 + x**-1 + y**-1],
+            [x**-1 + y**-1*x**-1 + y**-1]
+        ]))
+        dCC1 = LaurentRingMorphism(R2, R, sympy.Matrix([
+            [1 + x + y, x + y + x*y]
+        ]))
+        ccLaur = ChainComplex([R, R2, R], [dCC1, dCC2])
+
+        cc = ccLaur.vectorspacesf2()
+
+        super().__init__(cc.chain(1).dimension, cc.homology(1).dimension, min(xSize, ySize), 1, cc)
+
+    def __repr__(self):
+        return f"Color code"

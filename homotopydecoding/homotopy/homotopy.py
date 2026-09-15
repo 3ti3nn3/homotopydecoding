@@ -1,5 +1,5 @@
 from __future__ import annotations
-from ..category.chaincomplex import ChainMorphism, _block_morphism
+from ..category.chaincomplex import ChainMorphism
 from ..category.category import *
 from ..category.laurentring import LaurentRingMorphism
 
@@ -128,7 +128,7 @@ class HomotopySectionRetraction(Object):
 					else:
 						entries[(rowIndex, colIndex)] = entry
 
-			tensorHomotopy.append(_block_morphism(morphismCls, sourceBlocks, targetBlocks, entries))
+			tensorHomotopy.append(morphismCls._block_morphism(sourceBlocks, targetBlocks, entries))
 
 		return HomotopySectionRetraction(tensorSection, tensorRetraction, tensorHomotopy)
 

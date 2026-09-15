@@ -180,9 +180,9 @@ class LaurentRingMorphism(Morphism):
         """
         Converts a morphism of Laurent rings over F2 to a morphism of vector spaces over F2, by evaluating
         the Laurent polynomial entries as matrices over F2. source and target must share the same
-        lattice (same var/sizes) - entries are Laurent polynomials in one common set of variables,
-        so there's no single lattice to substitute against otherwise. Exempt whenever source or
-        target is the zero ring: it has no entries to evaluate either way (the matrix has a zero
+        lattice (same var/sizes) - entries are Laurent polynomials in one common set of variables.
+        Exempt whenever source or target is the zero ring: 
+        it has no entries to evaluate either way (the matrix has a zero
         dimension on that side), so there's nothing to mismatch.
         """
         if not self.source.is_zero() and not self.target.is_zero():
