@@ -8,31 +8,30 @@ from ..category.chaincomplex import *
 from ..category.vectorspacef2 import *
 from .grid import *
 from .homotopy import *
-from ..code.quantumcode import ToricCode, ColorCode
+from ..code.codes import Code
+from ..code.quantumcode import ToricCode, ColorCode, GrossCode
 from ..code.classiccode import RepititionCode, HammingCode
 
 
-# toric code faul complex
-def fttcTOtc(distance: int, length: int):
+# quantum tensor classsical code to classical
+def qcTOc(q: Code, c: Code) -> HomotopySectionRetraction:
     """
-    PARAMETERS
-        distance (int): distance/lattice size of the toric code
-        length (int): length of the repetition code
+    PARRAMETERS
+        q (Code): quantum code
+        c (Code): classical code
     RETURNS
-        homSec (HomotopySectionRetraction): homotopy section data between the fault complex of the 
-            toric code and the toric code
+        homSec (HomotopySectionRetraction): Q (x) C -> H(Q) (x) C
     """
-    tc = ToricCode(distance, distance).complex
-    tcId = ChainMorphism.identity(tc)
-    tcZeroHom = HomotopySectionRetraction.zero(tcId, tcId)
+    qChain = q.complex
+    qHom = qChain.sdr()
 
-    rep = RepititionCode(length).complex.dual()
-    repHom = rep.sdr()
+    cChain = c.complex
+    cId = ChainMorphism.identity(cChain)
+    cZeroHom = HomotopySectionRetraction.zero(cId, cId)
 
-    homSec = tcZeroHom.otimes(repHom)
+    homSec = qHom.otimes(cZeroHom)
 
     return homSec
-
 
 def fttcTOrep(distance: int, length: int):
     """
@@ -43,36 +42,10 @@ def fttcTOrep(distance: int, length: int):
         homSec (HomotopySectionRetraction): homotopy section data between the fault complex of the toric code
             repetition code
     """
-    tc = ToricCode(distance, distance).complex
-    tcHom = tc.sdr()
+    tc = ToricCode(distance, distance)
+    rep = RepititionCode(length)
 
-    rep = RepititionCode(length).complex
-    repId = ChainMorphism.identity(rep)
-    repZeroHom = HomotopySectionRetraction.zero(repId, repId)
-
-    homSec = tcHom.otimes(repZeroHom)
-
-    return homSec
-
-
-# batched syndrome extraction
-def tchammingdualTOtc(distance: int):
-    """
-    PARAMETERS
-        distance (int): distance/lattice size of the toric code
-    RETURNS
-        homSec (HomotopySectionRetraction): homotopy section from the toric code tensored the hamming code to the toric code
-    """
-    tc = ToricCode(distance, distance).complex
-    tcId = ChainMorphism.identity(tc)
-    tcZeroHom = HomotopySectionRetraction.zero(tcId, tcId)
-
-    hammingT = HammingCode().complex.dual()
-    hammingHomSec = hammingT.sdr()
-
-    homSec = tcZeroHom.otimes(hammingHomSec)
-
-    return homSec
+    return qcTOc(tc, rep)
 
 
 def tchammingTOhamming(distance: int):
@@ -82,16 +55,59 @@ def tchammingTOhamming(distance: int):
     RETURN
         homSec (HomotopySectionRetration): homotopy section retraction from toric code tensor hamming code to hamming code
     """
-    tc = ToricCode(distance, distance).complex 
-    tcHom = tc.sdr()
-
+    tc = ToricCode(distance, distance)
     hamming = HammingCode()
-    hammingId = ChainMorphism.identity(hamming.complex)
-    hammingZeroHom = HomotopySectionRetraction.zero(hammingId, hammingId)
 
-    homSec = tcHom.otimes(hammingZeroHom)
+    return qcTOc(tc, hamming)
+
+
+# quantum tensor classical code to quantum code
+def qcTOq(q: Code, c: Code) -> HomotopySectionRetraction:
+    """
+    PARAMETERS
+        q (Code): quantum code
+        c (Code): classical code
+    RETURNS
+        homSec (HomotopySectionRetraction): homotopy section Q (x) C -> Q (x) H(C)
+    """
+    qChain = q.complex
+    qId = ChainMorphism.identity(qChain)
+    qZeroHom = HomotopySectionRetraction.zero(qId, qId)
+
+    cChain = c.complex
+    cHom = cChain.sdr()
+
+    homSec = qZeroHom.otimes(cHom)
 
     return homSec
+
+
+def fttcTOtc(distance: int, length: int):
+    """
+    PARAMETERS
+        distance (int): distance/lattice size of the toric code
+        length (int): length of the repetition code
+    RETURNS
+        homSec (HomotopySectionRetraction): homotopy section data between the fault complex of the 
+            toric code and the toric code
+    """
+    repT = Code.from_complex(RepititionCode(length).complex.dual(), length)
+    tc = ToricCode(distance, distance)
+
+    return qcTOq(tc, repT)
+
+
+def tchammingdualTOtc(distance: int):
+    """
+    PARAMETERS
+        distance (int): distance/lattice size of the toric code
+    RETURNS
+        homSec (HomotopySectionRetraction): homotopy section from the toric code tensored the hamming code to the toric code
+    """
+    tc = ToricCode(distance, distance)
+    hammingT = Code.from_complex(HammingCode().complex.dual(), HammingCode().distance)
+
+    return qcTOq(tc, hammingT)
 
 
 # triangle and square toric code
@@ -176,7 +192,7 @@ def tcsquareTOtctriangle(latticSize: int):
         X (Grid): grid of the squared toric code
         Y (Grid): grid of the triangular toric code
     """
-    Y, X, homRet = tctriangleTOtcsquare(latticSize)
+    homRet, Y, X = tctriangleTOtcsquare(latticSize)
 
     retraction = homRet.retraction
     h0 = LaurentRingMorphism.zero(retraction.source.chain(0), retraction.source.chain(1))
@@ -268,7 +284,7 @@ def tcsquareTOtchoney(latticeSize: int):
         X (Grid): gird of the square toric code
         Y (Grid): grid of the honeycomb toric code
     """
-    Y, X, homRet = tchoneyTOtcsquare(latticeSize)
+    homRet, Y, X = tchoneyTOtcsquare(latticeSize)
 
     retraction = homRet.retraction
     h0 = LaurentRingMorphism.zero(retraction.source.chain(0), retraction.source.chain(1))
@@ -902,15 +918,64 @@ def ccmcTOtcmc(distance: int):
 
     homSec = HomotopySectionRetraction(section, retraction, Homotopy)
 
-    return homSec
+    return homSec, f, g
     
 
-def ccmcTOtccoker(distance: int):
+def grossmcTOcoker():
     """
-    PARAMETERS 
-        distance (int): distance of the color code
     RETURNS
-        homSec (HomotpySectionRetraction): homotopy section retraction from the logical measurement
-            mapping cone on the color code to two copies of the toric code
+        homSec (HomotopySectionRetraction): homotopy section data between the the mapping cone and the cokernel 
+        X (Grid): grid of the mapping cone
     """
-    pass
+    xSize = 12
+    ySize = 6
+    gross = GrossCode()
+    H = gross.H
+    x, y = sympy.symbols('x y')
+    g = x + x**2 * y + (1+x) * y**2 + x**2 * y**3 + y**4
+    h = 1 + (1+x) * y + y**2 + (1+x) * y**2
+
+    def poly_to_vectorspacef2(poly) -> np.ndarray:
+        """
+        computes the vector: x^a y^b |-> e_{a + lb}
+
+        PARAMETERS
+            poly (sympy.Expr): Laurent polynomial in x, y
+        RETURNS
+            vec (np.ndarray): coefficient vector in F_2^{xSize * ySize}, shape (xSize * ySize,)
+        """
+        vec = np.zeros(xSize * ySize, dtype=np.uint8)
+        for term in sympy.Add.make_args(sympy.expand(poly)):
+            coeff, monom = term.as_coeff_Mul()
+            powers = monom.as_powers_dict()
+            a = int(powers.get(x, 0)) % xSize
+            b = int(powers.get(y, 0)) % ySize
+            vec[a + xSize * b] ^= int(coeff) % 2
+        return vec
+
+    logOp = np.concatenate([poly_to_vectorspacef2(g), poly_to_vectorspacef2(h)])
+    dimA1 = len(np.nonzero(logOp)[0])
+    suppLogOp = np.nonzero(logOp)[0]
+
+    imageLogOp = (H @ logOp) 
+    dimA0 = len(np.nonzero(imageLogOp)[0])
+    suppImageLogOp = np.nonzero(imageLogOp)[0]
+
+    A0 = VectorSpaceF2(dimA0)
+    A1 = VectorSpaceF2(dimA1)
+    HRes = H[np.ix_(suppImageLogOp, suppLogOp)]
+
+    A = ChainComplex([A0, A1], [VectorSpaceMorphismF2(A1, A0, HRes)])
+
+    f0 = VectorSpaceMorphismF2(A0, gross.complex.chain(0), np.eye(gross.complex.chain(0).dimension)[:, suppImageLogOp])
+    f1 = VectorSpaceMorphismF2(A1, gross.complex.chain(1), np.eye(gross.complex.chain(1).dimension)[:, suppLogOp])
+    f = ChainMorphism(A, gross.complex, [f0, f1])
+
+    assert mod2.kernel(f0.morphism).shape[0] == 0 and mod2.kernel(f1.morphism).shape[0] == 0, "f is assumed to be injective"
+
+    X = build_mapping_cone_grid(f)
+    
+    sdrPert = X.apply_hpl()
+    homSec = sdrPert.perturbedHomotopySection 
+
+    return homSec, X

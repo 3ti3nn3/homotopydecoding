@@ -2,6 +2,7 @@ from .codes import Code, CodeFamily
 from .classiccode import *
 from scipy.sparse import csr_matrix
 from ..category.laurentring import *
+from sympy import Matrix, symbols
 
 
 class SurfaceCode(Code):
@@ -223,3 +224,27 @@ class ColorCode(Code):
 
     def __repr__(self):
         return f"Color code"
+
+
+class GrossCode(Code): 
+    """
+    Class to define the Gross code. 
+    """
+    def __init__(self):
+        x, y = sympy.symbols('x y')
+
+        A = x**3 + y**2 + y
+        B = y**3 + x**2 + x 
+        m = int(6)
+        l = int(12)
+
+        R = LaurentRing(2, [l, m], 1)
+        R2 = R.oplus(R)
+        d1 = LaurentRingMorphism(R2, R, sympy.Matrix([[A, B]]))
+        d2 = LaurentRingMorphism(R, R2, sympy.Matrix([[B], [A]]))
+        gc = ChainComplex([R, R2, R], [d1, d2]).vectorspacesf2().dual()
+
+        super().__init__(gc.chain(1).dimension, gc.homology(1).dimension, int(12), 1, gc)
+
+    def __repr__(self):
+        return f"Gross code [[144, 12, 12]]"

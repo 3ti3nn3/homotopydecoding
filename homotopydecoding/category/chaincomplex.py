@@ -14,7 +14,7 @@ def _assert_vectorspacef2(self):
     )
 
 
-def split_short_exact_sequence( inclusion: ChainMorphism, retraction: list[Morphism], projection: ChainMorphism, section: list[Morphism]) -> tuple[ChainMorphism, ChainMorphism]:
+def split_short_exact_sequence(inclusion: ChainMorphism, retraction: list[Morphism], projection: ChainMorphism, section: list[Morphism]) -> tuple[ChainMorphism, ChainMorphism]:
     """
     Corrects a candidate degreewise retraction/section of a split short exact sequence of chain
     complexes 0 -> A -inclusion-> B -projection-> C -> 0 into genuine chain morphisms B -> A /
@@ -798,6 +798,7 @@ class ChainMorphism(Morphism):
             section = ChainMorphism(cokernelComplex, self.target, sections0)
         except ValueError:
             retraction, section = split_short_exact_sequence(inclusion, retractions0, projection, sections0)
+        
         return inclusion, retraction, projection, section
 
     def cone(self) -> ChainComplex:
@@ -827,6 +828,7 @@ class ChainMorphism(Morphism):
 
         return ChainComplex(chains, differentials)
 
+    
 
     def cone_homotopy(self) -> "HomotopyEquivalence":
         """
@@ -851,5 +853,29 @@ class ChainMorphism(Morphism):
 
         X = Grid(grid)
         sdr = X.apply_hpl()
+
+        return sdr.perturbedHomotopySection, X
+
+
+    def cone_split_sequence(self) -> "":
+        """
+        Check wheter the short exact sequence 
+            0 -> ker(f)[-1] -> cone(f) -> coker(f) -> 0
+        splits.
+
+        RETURNS
+            inclusion (ChainMorphism): inclusion ker(f)[-1] -> cone(f)
+            retraction (ChainMorphism): cone(f) -> ker(f)[-1]
+            projection (ChainMorphism): cone
+            section (ChainMorphism):
+        """
+        pass
+        # iKer _, _, _ = self.kernel_coimage_split()
+        # _, _, pCoker, _, = self.image_cokernel_split()
+
+        # iC = 
+        # pC = 
+
+
 
         

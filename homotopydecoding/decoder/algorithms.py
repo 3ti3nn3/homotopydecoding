@@ -2,6 +2,7 @@ import numpy as np
 import pymatching
 import stim
 import tesseract_decoder.tesseract as tesseract
+import relay_bp
 # from frontier import FrontierModel, decode_frontier
 # from frontier.progressive import (
 # 	FactorTransition,
@@ -335,6 +336,65 @@ class BPOSD(Decoder):
 
 		return np.array([self.decoder.decode(s) for s in syndromes])
 
+
+class BPRelay(Decoder):
+	"""
+	Class to define the Relay-BP decoder (github.com/trmue/relay; Müller et al., "Improved Belief
+	Propagation Is Sufficient for Real-Time Decoding of Quantum Memory", arXiv:2506.01779).
+
+	PARAMETERS
+		decoder (relay_bp.RelayDecoderF64): compiled Relay-BP decoder
+	"""
+	def __init__(self, pcm, probability, gamma0=0.1, pre_iter=80, num_sets=300, set_max_iter=60,
+			gamma_dist_interval=None, stop_nconv=1, alpha=None):
+		"""
+		PARAMETERS
+			pcm (csr_matrix): parity check matrix of the code
+			probability (float): error probability of every qubit/error mechanism (column), used
+				as the uniform prior for every error variable
+			gamma0 (float): memory strength of the first, ordered ensemble member
+			pre_iter (int): max BP iterations spent on that first ensemble member
+			num_sets (int): number of disordered relay ensemble members run afterwards
+			set_max_iter (int): max BP iterations per relay ensemble member
+			gamma_dist_interval (tuple[float, float]): uniform sampling range for the disordered
+				per-variable memory strengths of every ensemble member after the first; None (the
+				default) omits the argument and defers to relay_bp's own choice
+			stop_nconv (int): number of converged (syndrome-matching) solutions to collect before
+				returning early
+			alpha (float): min-sum check-to-variable message scaling factor; None (the default)
+				omits the argument and defers to relay_bp's own choice
+		"""
+		pcm = csr_matrix(pcm)
+		errorPriors = np.full(pcm.shape[1], probability, dtype=np.float64)
+		relayKwargs = {}
+		if gamma_dist_interval is not None:
+			relayKwargs["gamma_dist_interval"] = gamma_dist_interval
+		if alpha is not None:
+			relayKwargs["alpha"] = alpha
+		self.decoder = relay_bp.RelayDecoderF64(
+			pcm,
+			error_priors=errorPriors,
+			gamma0=gamma0,
+			pre_iter=pre_iter,
+			num_sets=num_sets,
+			set_max_iter=set_max_iter,
+			stop_nconv=stop_nconv,
+			**relayKwargs,
+		)
+
+	def decode(self, syndromes):
+		"""
+		Decodes a batch of syndromes using the Relay-BP decoder's native batch API.
+
+		PARAMETERS
+			syndromes (csr_matrix): a batch of syndromes, shape (batch size, single syndrome size)
+		RETURN
+			corrections (np.ndarray): corrections, shape (batch size, number of qubits)
+		"""
+		if hasattr(syndromes, "toarray"):
+			syndromes = syndromes.toarray()
+		syndromes = np.asarray(syndromes, dtype=np.uint8)
+		return np.asarray(self.decoder.decode_batch(syndromes))
 
 
 _HAMMING_TABLE = {

@@ -32,24 +32,29 @@ def peak_rss_gb():
 def simulate_decoding(distance: int, probability: float, runs: int, code, decoder, logger):
     """
     PARAMETERS
-        distance (int): 
+        distance (int):
         probability (float): error probability
         runs (int): number of error-syndrome-corrections rounds
         code (Code): quantum error correciton code
         decoder (Decoder): decoder
-    RETURNS 
+        logger (logging.Logger): progress logger; None disables logging
+    RETURNS
         distance (int): distance
         probability (int): error probability
-        runs (int): number of runs 
+        runs (int): number of runs
         invalid (int): number of invalid corrections
         failures (int): count of logical failures
     """
-    logger.info("-" * 60)
-    logger.info(f"""Simulations parameters:
+    def log(msg):
+        if logger is not None:
+            logger.info(msg)
+
+    log("-" * 60)
+    log(f"""Simulations parameters:
         \tdistance = {distance}
         \tprobability = {probability}
         \truns = {runs}""")
-    logger.info("-" * 60)
+    log("-" * 60)
 
     H = csr_matrix(code.H)
     N = csr_matrix(mod2.kernel(code.complex.differential(code.qLevel).morphism.transpose()))
@@ -99,7 +104,7 @@ def simulate_decoding(distance: int, probability: float, runs: int, code, decode
 
     runtime = time.perf_counter() - startTimes
     endPeakRss = peak_rss_gb()
-    logger.info(f"Drawing errors finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
+    log(f"Drawing errors finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
 
     # compute syndrome
     start = time.perf_counter()
@@ -108,18 +113,20 @@ def simulate_decoding(distance: int, probability: float, runs: int, code, decode
     syndromes = errors @ H.T
     syndromes.data %= 2
     syndromes.eliminate_zeros()
-    runtime = time.perf_counter() - start
 
+    runtime = time.perf_counter() - start
     endPeakRss = peak_rss_gb()
-    logger.info(f"Syndrome calculation finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
+    log(f"Syndrome calculation finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
 
     # compute correction
     start = time.perf_counter()
     startPeakRss = peak_rss_gb()
+
     corrections = csr_matrix(decoder.decode(syndromes))
+
     runtime = time.perf_counter() - start
     endPeakRss = peak_rss_gb()
-    logger.info(f"Correction calculation finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
+    log(f"Correction calculation finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
 
     # check correction
     start = time.perf_counter()
@@ -143,7 +150,7 @@ def simulate_decoding(distance: int, probability: float, runs: int, code, decode
 
     runtime = time.perf_counter() - start
     endPeakRss = peak_rss_gb()
-    logger.info(f"Checking correction finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
+    log(f"Checking correction finished in {runtime:.3f}s, peak RSS {startPeakRss:.1f} GB -> {endPeakRss:.1f} GB")
 
     return distance, probability, runs, invalids, failures
 
@@ -384,5 +391,76 @@ def threshold_plot_detail(probabilities: list[float], distances: list[int], fail
     # ax0.set_xscale('log')
 
     fig.suptitle(title)
+
+    return fig
+
+
+def absolute_value_scan(probabilities: list[float], distances: list[int], methods: list[str], failures: list[float], runs: list[int], title: str):
+    """
+    Plots a scan plot comparing the absolute error scaling. 
+
+    PARAMETERS
+        probabilities (list[float]): list of probabilities
+        distances (list[int]): list of distances 
+        methods (list[str]): list of the desriboption method
+        failures (list[float]): list of the number of logical failures
+        runs (list[rung]): list of the number of runs
+        title (str): title of the plot
+    RETURNS
+        fig (mathplotlib.pyplot.figure): figure 
+    """
+    try: 
+        plt.rcParams.update({
+            "text.usetex": True,
+            "font.family": "serif",  # matches LaTeX's default (Computer Modern)
+            "text.latex.preamble": r"""
+                \usepackage{amsmath}
+                \usepackage{amssymb}
+                \usepackage{bm}
+                \usepackage{braket}
+                \usepackage{esvect}
+                \usepackage{xcolor}
+                \input{/Users/etiennestock/research/decodingequivalences/script/general/notation.tex}
+            """,
+        })
+    except:
+        plt.rcParams.update({
+            "text.usetex": False,  # matplotlib's own mathtext -- no system LaTeX install required
+        })
+
+    fig, ax0 = plt.subplots()
+
+    stats = [
+        sinter.TaskStats(
+            strong_id=f"{m}_d{d}_p{p}",
+            decoder=m,
+            json_metadata={"p": p, "d": d, "method": m},
+            shots=n,
+            errors=f,
+        ) for p, d, f, n, m in zip(probabilities, distances, failures, runs, methods)
+    ]
+
+    def group_func(stat):
+        d = stat.json_metadata["d"]
+        m = stat.json_metadata["method"]
+        label = rf"{m}, $d = {d}$"
+        return {"label": label, "sort": (m, d)}
+
+    def x_func(stat):
+        return stat.json_metadata["p"]
+
+    sinter.plot_error_rate(
+        ax=ax0,
+        stats=stats,
+        x_func=x_func,
+        group_func=group_func,
+    )
+
+    ax0.set_title(title)
+    ax0.set_xlabel(r"$p$")
+    ax0.set_ylabel(r"$p_f$")
+    ax0.set_yscale('log')
+    ax0.set_xscale('log')
+    ax0.legend()
 
     return fig

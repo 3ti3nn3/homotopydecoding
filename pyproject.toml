@@ -22,6 +22,7 @@ sims = [
     "pymatching>=2.4.0",
     "stim>=1.16.0",
     "tesseract-decoder",
+    "relay-bp>=0.2.2",
 ]
 
 [tool.setuptools.packages]
