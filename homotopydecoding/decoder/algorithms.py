@@ -269,20 +269,24 @@ class BP(Decoder):
 	PARAMETERS
 		decoder (ldpc.bp_decoder.BpDecoder): compiled BP decoder
 	"""
-	def __init__(self, pcm, probability):
+	def __init__(self, pcm, probability, max_iter=25, ms_scaling_factor=0.9, schedule='parallel', bp_method='minimum_sum'):
 		"""
 		PARAMETERS
 			pcm (csr_matrix): parity check matrix of the code
 			probability (float): error probability of every qubit/error mechanism (column), used
 				as the BP decoder's initial error rate
+			max_iter (int): maximum number of BP iterations
+			ms_scaling_factor (float): minimum-sum scaling factor
+			schedule (str): message passing schedule, 'parallel' or 'serial'
+			bp_method (str): BP method, e.g. 'minimum_sum'
 		"""
 		self.decoder = BpDecoder(
 			pcm,
 			error_rate=probability,
-			max_iter=25,
-			ms_scaling_factor=0.9,
-			schedule='parallel',
-			bp_method='minimum_sum'
+			max_iter=max_iter,
+			ms_scaling_factor=ms_scaling_factor,
+			schedule=schedule,
+			bp_method=bp_method
 		)
 
 	def decode(self, syndromes):
