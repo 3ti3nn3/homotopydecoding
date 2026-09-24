@@ -301,6 +301,22 @@ class ChainComplex(Object):
         differentials = [self.differential(i) for i in range(low, high - 1)]
         return ChainComplex(chains, differentials)
 
+    def shift(self, n: int) -> ChainComplex:
+        """
+        Shifts the chains and the differentials of the chain complex by n>0.
+
+        PARAMETERS
+            n (int): number to shift the complex by
+        RETURNS
+            (ChainComplex): shifted chain comlpex
+        """
+        morphismCls = self._morphism_class()
+
+        chains = [type(self.chains[0]).zero()] + self.chains
+        differenetials = morphismCls.zero(chains[1], chains[0]) + self.differentials
+
+        return ChainComplex(chains, differenetials)
+
     def cycles(self, i: int):
         """
         Computes the kernel of the boundary map d_i: C_i -> C_{i-1}. i may be outside the
@@ -685,6 +701,29 @@ class ChainMorphism(Morphism):
         kernelComplex = ChainComplex(chains, differentials)
         return ChainMorphism(kernelComplex, self.source, inclusions)
 
+    def coimage(self) -> ChainMorphism:
+        """
+        Coimage of the chain morphism, coim(f) = source/ker(f). Always well-defined, mirroring
+        kernel() - see its docstring: the induced differential only uses each degree's section as
+        a raw linear map, never requiring it to itself commute with the differentials.
+
+        RETURN
+            projection (ChainMorphism): source -> coim(f)
+        """
+        _assert_vectorspacef2(self)
+        length = len(self.source.chains)
+        splits = [self.morphism(i).kernel_coimage_split() for i in range(length)]
+        projections = [split[2] for split in splits]
+        sections = [split[3] for split in splits]
+
+        chains = [projection.target for projection in projections]
+        differentials = [
+            projections[i].times(self.source.differential(i)).times(sections[i + 1])
+            for i in range(length - 1)
+        ]
+        coimageComplex = ChainComplex(chains, differentials)
+        return ChainMorphism(self.source, coimageComplex, projections)
+
     def image(self) -> ChainMorphism:
         """
         Image of the chain morphism. Always well-defined, mirroring kernel() - see its docstring.
@@ -705,6 +744,28 @@ class ChainMorphism(Morphism):
         ]
         imageComplex = ChainComplex(chains, differentials)
         return ChainMorphism(imageComplex, self.target, inclusions)
+
+    def cokernel(self) -> ChainMorphism:
+        """
+        Cokernel of the chain morphism, coker(f) = target/im(f). Always well-defined, mirroring
+        image() - see its docstring.
+
+        RETURN
+            projection (ChainMorphism): target -> coker(f)
+        """
+        _assert_vectorspacef2(self)
+        length = len(self.target.chains)
+        splits = [self.morphism(i).image_cokernel_split() for i in range(length)]
+        projections = [split[2] for split in splits]
+        sections = [split[3] for split in splits]
+
+        chains = [projection.target for projection in projections]
+        differentials = [
+            projections[i].times(self.target.differential(i)).times(sections[i + 1])
+            for i in range(length - 1)
+        ]
+        cokernelComplex = ChainComplex(chains, differentials)
+        return ChainMorphism(self.target, cokernelComplex, projections)
 
     def kernel_coimage_split(self) -> tuple[ChainMorphism, ChainMorphism, ChainMorphism, ChainMorphism]:
         """
@@ -828,8 +889,6 @@ class ChainMorphism(Morphism):
 
         return ChainComplex(chains, differentials)
 
-    
-
     def cone_homotopy(self) -> "HomotopyEquivalence":
         """
         Computes the canonical homotopy equivalence cone(f) ~ ker(f)[-1] (+) coker(f).
@@ -855,26 +914,50 @@ class ChainMorphism(Morphism):
         sdr = X.apply_hpl()
 
         return sdr.perturbedHomotopySection, X
-
-
-    def cone_split_sequence(self) -> "":
+    
+    def cone_split_sequence(self):
         """
-        Check wheter the short exact sequence 
-            0 -> ker(f)[-1] -> cone(f) -> coker(f) -> 0
-        splits.
+        Checks whether the short exact sequence
+            0 -> ker(f)[-1] -> Y -> coker(f) -> 0
+        splits as chain complexes, where Y is cone_homotopy()'s reduced middle complex rather
+        than the raw cone(f).
 
         RETURNS
-            inclusion (ChainMorphism): inclusion ker(f)[-1] -> cone(f)
-            retraction (ChainMorphism): cone(f) -> ker(f)[-1]
-            projection (ChainMorphism): cone
-            section (ChainMorphism):
+            inclusion (ChainMorphism): inclusion ker(f)[-1] -> Y
+            retraction (ChainMorphism): Y -> ker(f)[-1]
+            projection (ChainMorphism): Y -> coker(f)
+            section (ChainMorphism): coker(f) -> Y
+        RAISES
+            ValueError: if the short exact sequence does not split as chain complexes
         """
-        pass
-        # iKer _, _, _ = self.kernel_coimage_split()
-        # _, _, pCoker, _, = self.image_cokernel_split()
+        morphismCls = self._morphism_class()
 
-        # iC = 
-        # pC = 
+        kernelUnshifted = self.kernel().source
+        _, _, proCoker, _ = self.image_cokernel_split()
+        cokernel = proCoker.target
+
+        homEquiv, _ = self.cone_homotopy()
+        Y = homEquiv.section.target
+
+        length = max(len(kernelUnshifted.chains), len(cokernel.chains), len(Y.chains))
+
+        kernelChains = [kernelUnshifted.chain(i - 1) for i in range(length + 1)]
+        kernelDifferentials = [kernelUnshifted.differential(i - 1) for i in range(length)]
+        kernel = ChainComplex(kernelChains, kernelDifferentials)
+
+        incY = [morphismCls.block([[morphismCls.zero(kernel.chain(i), cokernel.chain(i))], [morphismCls.identity(kernel.chain(i))]]) for i in range(length+1)]
+        proY = [morphismCls.block([[morphismCls.zero(cokernel.chain(i), kernel.chain(i)), morphismCls.identity(kernel.chain(i))]]) for i in range(length+1)]
+
+        incCoker = [morphismCls.block([[morphismCls.identity(cokernel.chain(i))], [morphismCls.zero(cokernel.chain(i), kernel.chain(i))]]) for i in range(length+1)]
+        proCokerBlock = [morphismCls.block([[morphismCls.identity(cokernel.chain(i)), morphismCls.zero(kernel.chain(i), cokernel.chain(i))]]) for i in range(length+1)]
+
+        inclusion = ChainMorphism(kernel, Y, incY)
+        projection = ChainMorphism(Y, cokernel, proCokerBlock)
+
+        retraction, section = split_short_exact_sequence(inclusion, proY, projection, incCoker)
+
+        return inclusion, retraction, projection, section
+
 
 
 

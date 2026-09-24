@@ -155,6 +155,49 @@ def simulate_decoding(distance: int, probability: float, runs: int, code, decode
     return distance, probability, runs, invalids, failures
 
 
+def scan_data(probabilities: list[float], distances: list[int], failures: list[float], runs: list[int], methods: list[str] | None = None, max_likelihood_factor: float = 1e3):
+    """
+    Computes the curves of a scan plot, i.e. the data sinter.plot_error_rate draws (best estimate and
+    the asymmetric error band), such that the plot can be recreated with full control (e.g. pgfplots).
+
+    PARAMETERS
+        probabilities (list[float]): list of probabilities, shape (n,)
+        distances (list[int]): list of distances, shape (n,)
+        failures (list[float]): list of the number of logical failures, shape (n,)
+        runs (list[int]): list of the number of runs, shape (n,)
+        methods (list[str] | None): list of the method of each point, shape (n,). If None the curves are
+            distinguished by the distance only.
+        max_likelihood_factor (float): width of the error band, same meaning as sinter's
+            highlight_max_likelihood_factor
+    RETURNS
+        data (dict): {key: {"x": p, "y": pf, "yerr_minus": pf - low, "yerr_plus": high - pf}} with lists sorted
+            by p. key is the distance d if methods is None, otherwise the tuple (method, d). pf is nan
+            if there were no failures, as in the plot.
+    """
+    if methods is None:
+        methods = [None] * len(probabilities)
+
+    points = {}
+    for p, d, f, n, m in zip(probabilities, distances, failures, runs, methods):
+        key = d if m is None else (m, d)
+        points.setdefault(key, []).append((p, f, n))
+
+    data = {}
+    for key, pts in sorted(points.items(), key=lambda kv: kv[0]):
+        curve = {"x": [], "y": [], "yerr_minus": [], "yerr_plus": []}
+        for p, f, n in sorted(pts):
+            fit = sinter.fit_binomial(num_shots=n, num_hits=f, max_likelihood_factor=max_likelihood_factor)
+            best = fit.best if f != 0 else float("nan")
+            curve["x"].append(p)
+            curve["y"].append(best)
+            curve["yerr_minus"].append(best - fit.low)
+            curve["yerr_plus"].append(fit.high - best)
+        data[key] = curve
+
+    return data
+
+
+
 def threshold_plot_scan(probabilities: list[float], distances: list[int], failures: list[float], runs: list[int], title: str):
     """
     Plots the threshold plot:
@@ -168,6 +211,9 @@ def threshold_plot_scan(probabilities: list[float], distances: list[int], failur
             variables should exist
             (probabilities[i], distances[i], failures[i], runs[i]) belongs together
         title (str): title of the plot
+    RETURNS
+        fig (mathplotlib.pyplot.figure): figure
+        data (dict): curves of the plot, see scan_data, keys are d
     """
     try: 
         plt.rcParams.update({
@@ -222,28 +268,35 @@ def threshold_plot_scan(probabilities: list[float], distances: list[int], failur
     ax0.set_xscale('log')
     ax0.legend()
 
-    return fig
+    return fig, scan_data(probabilities, distances, failures, runs)
 
 
-def fit_curves(probabilities: list[float], distances: list[int], failureRate: list[float]): 
+def fit_curves(probabilities: list[float], distances: list[int], failures: list[int], runs: list[int]): 
     """
     Fit curve parameters. 
 
     PARAMETERS
         probabilities (list[float]): list of error probabilites, shape (n,)
         distances (list[int]): list of distances shape (n,)
-        failureRate (list[float]): logical error rate (n,)
+        failures (list[int]): number of logical fails (n,)
+        runs (list[int]): number of runs (n,)
     RETURNS
         pFail (func): fit function 
         popt (array[float]): fit vlaues
         pcov (array[array[float]]): fit valus covariance
     """
+    failureRate = [f/n for f, n in zip(failures, runs)]
+
     def pFail(var, A, B, C, pT, nu):
         p, d = var
-        x = (p - pT) * d**(1/nu) 
-        return A + B * x + C * x**2 
+        x = (p - pT) * d**(1/nu)
+        return A + B * x + C * x**2
 
-    popt, pcov = curve_fit(pFail, (probabilities, distances), failureRate, maxfev=int(10e6))
+    # scipy defaults every parameter to 1, which is nowhere near pT for most datasets and lets the fit
+    # collapse to a degenerate minimum (nu -> 0, B, C -> 0). The median probability is a robust threshold
+    # guess for "detail" data, which is deliberately taken zoomed in around the threshold.
+    p0 = [sum(failureRate) / len(failureRate), 0, 0, sorted(probabilities)[len(probabilities) // 2], 1]
+    popt, pcov = curve_fit(pFail, (probabilities, distances), failureRate, p0=p0, maxfev=int(10e6))
 
     return pFail, popt, pcov
 
@@ -292,6 +345,11 @@ def threshold_plot_detail(probabilities: list[float], distances: list[int], fail
             variables should exist
             (probabilities[i], distances[i], failures[i], runs[i]) belongs together
         title (str): title of the plot
+    RETURNS
+        fig (mathplotlib.pyplot.figure): figure
+        data (dict): {"curves": scan_data of the left panel, keys are d,
+            "collapse": {"curves": {d: {"x": collapsed x, "y": pf}}, "fit": {"x", "y"} of the fitted curve,
+                "params": {name: (value, error)} for A, B, C, pT, nu}}
     """
     try: 
         plt.rcParams.update({
@@ -322,7 +380,7 @@ def threshold_plot_detail(probabilities: list[float], distances: list[int], fail
     ax1 = axes[0][1]
 
     failureRate = [f/n for f, n in zip(failures, runs)]
-    _, popt, pcov = fit_curves(probabilities, distances, failureRate)
+    _, popt, pcov = fit_curves(probabilities, distances, failures, runs)
 
     A, Aerr = popt[0], math.sqrt(pcov[0,0])
     B, Berr = popt[1], math.sqrt(pcov[1, 1])
@@ -392,7 +450,24 @@ def threshold_plot_detail(probabilities: list[float], distances: list[int], fail
 
     fig.suptitle(title)
 
-    return fig
+    data = {
+        "curves": scan_data(probabilities, distances, failures, runs),
+        "collapse": {
+            "curves": {
+                d: {
+                    "x": [xi for xi, di in zip(x, distances) if di == d],
+                    "y": [fi for fi, di in zip(failureRate, distances) if di == d],
+                } for d in sorted(distancesUnique)
+            },
+            "fit": {"x": xVar.tolist(), "y": (A + B*xVar + C*xVar**2).tolist()},
+            "params": {
+                name: (float(value), float(err)) for name, value, err in
+                zip(["A", "B", "C", "pT", "nu"], [A, B, C, pT, nu], [Aerr, Berr, Cerr, pTerr, nuerr])
+            },
+        },
+    }
+
+    return fig, data
 
 
 def absolute_value_scan(probabilities: list[float], distances: list[int], methods: list[str], failures: list[float], runs: list[int], title: str):
@@ -407,7 +482,8 @@ def absolute_value_scan(probabilities: list[float], distances: list[int], method
         runs (list[rung]): list of the number of runs
         title (str): title of the plot
     RETURNS
-        fig (mathplotlib.pyplot.figure): figure 
+        fig (mathplotlib.pyplot.figure): figure
+        data (dict): curves of the plot, see scan_data, keys are (method, d)
     """
     try: 
         plt.rcParams.update({
@@ -463,4 +539,4 @@ def absolute_value_scan(probabilities: list[float], distances: list[int], method
     ax0.set_xscale('log')
     ax0.legend()
 
-    return fig
+    return fig, scan_data(probabilities, distances, failures, runs, methods)

@@ -295,14 +295,20 @@ def tcsquareTOtchoney(latticeSize: int):
 
 
 # color code to toric code
-def ccTOtc(distance: int):
+def _cc_tc_ancillar_morphisms(distance: int):
     """
+    Shared construction behind ccTOtc()/ccTOtcAux(): builds the three chain morphisms that the
+    color code's per-degree dimension splits into, dim(cc) == dim(tc_blue) + dim(tc_green) +
+    dim(ancillar) in every degree (ccTOtc() retracts the ancillar summand away as contractible
+    clutter; ccTOtcAux() keeps it and exposes the resulting isomorphism directly).
+
     PARAMETERS
         distance (int): distance/lattice size of the color code
     RETURNS
-        ccTOtcHom (HomotopySectionRetraction): homotopy section cc -> tc -> cc
         ccTOtcBlue (ChainMorphism): cc -> tc_blue
         ccTOtcGreen (ChainMorphism): cc -> tc_green
+        ccTOtcAncillar (ChainMorphism): cc -> ancillar
+        colorBlockSize (int): xBlocks * ySize, needed by ccTOtc() to build its homotopy witness
     """
 
     # R = F2[x^{+-}, y^{+-}]/(x^l - 1, x^m - 1)
@@ -648,6 +654,20 @@ def ccTOtc(distance: int):
     ccTOtcGreen = ccColorTOtcGreen.times(ccTOccColor)
     ccTOtcAncillar = ccColorTOancillar.times(ccTOccColor)
 
+    return ccTOtcBlue, ccTOtcGreen, ccTOtcAncillar, colorBlockSize
+
+
+def ccTOtc(distance: int):
+    """
+    PARAMETERS
+        distance (int): distance/lattice size of the color code
+    RETURNS
+        ccTOtcHom (HomotopySectionRetraction): homotopy section cc -> tc -> cc
+        ccTOtcBlue (ChainMorphism): cc -> tc_blue
+        ccTOtcGreen (ChainMorphism): cc -> tc_green
+    """
+    ccTOtcBlue, ccTOtcGreen, ccTOtcAncillar, colorBlockSize = _cc_tc_ancillar_morphisms(distance)
+
     ccTOtc = ChainMorphism(
         ccTOtcBlue.source, ccTOtcBlue.target.oplus(ccTOtcGreen.target),
         [
@@ -744,6 +764,44 @@ def ccTOtc(distance: int):
     return ccTOtcHom, ccTOtcBlue, ccTOtcGreen
 
 
+def ccTOtcAux(distance: int):
+    """
+    Computes the genuine chain isomorphism cc ~= tc_blue (+) tc_green (+) ancillar - unlike
+    ccTOtc(), which retracts the ancillar summand away as contractible clutter and only returns
+    a homotopy equivalence cc -> tc_blue (+) tc_green, this keeps the ancillar piece and returns
+    both directions of the actual isomorphism (dim(cc) == dim(tc_blue) + dim(tc_green) +
+    dim(ancillar) in every degree, so the stacked encoding map is square and invertible).
+
+    PARAMETERS
+        distance (int): distance/lattice size of the color code
+    RETURNS
+        f (ChainMorphism): cc -> tc_blue (+) tc_green (+) ancillar
+        fInv (ChainMorphism): tc_blue (+) tc_green (+) ancillar -> cc, f's two-sided inverse
+    """
+    ccTOtcBlue, ccTOtcGreen, ccTOtcAncillar, _ = _cc_tc_ancillar_morphisms(distance)
+
+    cc = ccTOtcBlue.source
+    target = ccTOtcBlue.target.oplus(ccTOtcGreen.target).oplus(ccTOtcAncillar.target)
+    length = len(cc.chains)
+
+    fMorphisms = []
+    fInvMorphisms = []
+    for degree in range(length):
+        stacked = sp.vstack((
+            ccTOtcBlue.morphism(degree).morphism,
+            ccTOtcGreen.morphism(degree).morphism,
+            ccTOtcAncillar.morphism(degree).morphism
+        ), format="csr")
+        inv = mod2.inverse(stacked)
+        fMorphisms.append(VectorSpaceMorphismF2(cc.chain(degree), target.chain(degree), stacked))
+        fInvMorphisms.append(VectorSpaceMorphismF2(target.chain(degree), cc.chain(degree), inv))
+
+    f = ChainMorphism(cc, target, fMorphisms)
+    fInv = ChainMorphism(target, cc, fInvMorphisms)
+
+    return f, fInv
+
+
 # fault complex color code to faul complex toric code
 def ftccTOfttc(distance: int):
     """
@@ -793,6 +851,42 @@ def build_mapping_cone_grid(f: ChainMorphism):
 
 
 # Ide's homological measurement of the toric code
+def hom_measurement(q: ChainComplex, logOp: np.ndarray = None) -> ChainMorphism:
+    """
+    Computes the attaching morphism of the measurment of a logical operator.
+
+    PAREMETERS
+        q (ChainComplex): quantum code complex
+        logOp (np.ndarray, optional): explicit representative of the logical operator, shape
+            (dim(q.chain(1)),). Defaults to q's own canonical H_1 basis vector (via
+            homology_inclusion(1)) when not given.
+    RETURNS
+        f (ChainMorphism): f: A -> Q where A is the auxiliary system build for a logical operator L in Q_1
+    """
+    pcm = q.differential(0).morphism.toarray()
+
+    if logOp is None:
+        logOp = q.homology_inclusion(1).morphism.transpose().toarray()[0]
+    dimA1 = len(np.nonzero(logOp)[0])
+    suppLogOp = np.nonzero(logOp)[0]
+
+    imageLogOp = pcm @ logOp
+    assert not (imageLogOp % 2).any(), "logOp must commute with all checks (even overlaps)"
+    dimA0 = len(np.nonzero(imageLogOp)[0])
+    suppImageLogOp = np.nonzero(imageLogOp)[0]
+
+    A0 = VectorSpaceF2(dimA0)
+    A1 = VectorSpaceF2(dimA1)
+    pcmRes = pcm[np.ix_(suppImageLogOp, suppLogOp)]
+
+    A = ChainComplex([A0, A1], [VectorSpaceMorphismF2(A1, A0, pcmRes)])
+
+    f0 = VectorSpaceMorphismF2(A0, q.chain(0), np.eye(q.chain(0).dimension)[:, suppImageLogOp])
+    f1 = VectorSpaceMorphismF2(A1, q.chain(1), np.eye(q.chain(1).dimension)[:, suppLogOp])
+    f = ChainMorphism(A, q, [f0, f1])
+
+    return f
+
 def mcTOcoker(distance: int):
     """
     PARAMETERS
@@ -802,27 +896,9 @@ def mcTOcoker(distance: int):
         X (Grid): grid of the mapping cone
     """
     tc = ToricCode(distance, distance).complex
-    H = tc.differential(0).morphism.toarray()
+    f = hom_measurement(tc)
 
-    logOp = tc.homology_inclusion(1).morphism.transpose().toarray()[0]
-    dimA1 = len(np.nonzero(logOp)[0])
-    suppLogOp = np.nonzero(logOp)[0]
-
-    imageLogOp = (H @ logOp) 
-    dimA0 = len(np.nonzero(imageLogOp)[0])
-    suppImageLogOp = np.nonzero(imageLogOp)[0]
-
-    A0 = VectorSpaceF2(dimA0)
-    A1 = VectorSpaceF2(dimA1)
-    HRes = H[np.ix_(suppImageLogOp, suppLogOp)]
-
-    A = ChainComplex([A0, A1], [VectorSpaceMorphismF2(A1, A0, HRes)])
-
-    f0 = VectorSpaceMorphismF2(A0, tc.chain(0), np.eye(tc.chain(0).dimension)[:, suppImageLogOp])
-    f1 = VectorSpaceMorphismF2(A1, tc.chain(1), np.eye(tc.chain(1).dimension)[:, suppLogOp])
-    f = ChainMorphism(A, tc, [f0, f1])
-
-    assert mod2.kernel(f0.morphism).shape[0] == 0 and mod2.kernel(f1.morphism).shape[0] == 0, "f is assumed to be injective"
+    assert mod2.kernel(f.morphism(0).morphism).shape[0] == 0 and mod2.kernel(f.morphism(1).morphism).shape[0] == 0, "f is assumed to be injective"
 
     X = build_mapping_cone_grid(f)
     
@@ -830,6 +906,45 @@ def mcTOcoker(distance: int):
     homSec = sdrPert.perturbedHomotopySection 
 
     return homSec, X
+
+
+def color_logical_horizontal(xSize: int, ySize: int):
+    """
+    PARAMETERS
+        xSize (int): size of the color code in x-direction, dividable by 3
+        ySize (int): size of the color code in y-direction, dividable by 3
+    RETURNS
+        logOp (np.ndarray): irreducible X-type logical X(L, R) winding around the x-direction,
+            with L = sum_n x^(3n) (1 + x^2) and R = sum_n x^(3n) (1 + x); shape (2 * xSize * ySize,),
+            weight 4 * xSize / 3, monomial x^a y^b has index a * ySize + b (Kronecker order)
+    """
+    assert xSize % 3 == 0, "xSize not a multiple of 3."
+    assert ySize % 3 == 0, "ySize not a multiple of 3."
+
+    xN = xSize // 3
+
+    x, y = sympy.symbols('x y')
+
+    l = 1 + x**2
+    r = 1 + x
+
+    L = sympy.Integer(0)
+    R = sympy.Integer(0)
+    for n in range(xN):
+        L += x**(3*n) * l
+        R += x**(3*n) * r
+
+    def poly_to_vectorspacef2(poly) -> np.ndarray:
+        vec = np.zeros(xSize * ySize, dtype=np.uint8)
+        for term in sympy.Add.make_args(sympy.expand(poly)):
+            coeff, monom = term.as_coeff_Mul()
+            powers = monom.as_powers_dict()
+            a = int(powers.get(x, 0)) % xSize
+            b = int(powers.get(y, 0)) % ySize
+            vec[a * ySize + b] ^= int(coeff) % 2
+        return vec
+
+    return np.concatenate([poly_to_vectorspacef2(L), poly_to_vectorspacef2(R)])
 
 
 # Ide's homologiccal measurement of the color code
@@ -847,7 +962,6 @@ def ccmcTOtcmc(distance: int):
     homSecCCtoTC, _, _ = ccTOtc(distance)
     cc = homSecCCtoTC.section.source
     tc = homSecCCtoTC.section.target
-    pcm = cc.differential(0).morphism.toarray()
     g = homSecCCtoTC.section
     gPrime = homSecCCtoTC.retraction
     homotopy = homSecCCtoTC.homotopy
@@ -857,25 +971,9 @@ def ccmcTOtcmc(distance: int):
             return homotopy[k]
         return VectorSpaceMorphismF2.zero(cc.chain(k), cc.chain(k + 1))
 
-    # logical operator
-    logOp = cc.homology_inclusion(1).morphism.transpose().toarray()[0]
-    dimA1 = len(np.nonzero(logOp)[0])
-    suppLogOp = np.nonzero(logOp)[0]
-
-    imageLogOp = (pcm @ logOp)
-    dimA0 = len(np.nonzero(imageLogOp)[0])
-    suppImageLogOp = np.nonzero(imageLogOp)[0]
-
-    # auxilary system
-    A0 = VectorSpaceF2(dimA0)
-    A1 = VectorSpaceF2(dimA1)
-    pcmRes = pcm[np.ix_(suppImageLogOp, suppLogOp)]
-    A = ChainComplex([A0, A1], [VectorSpaceMorphismF2(A1, A0, pcmRes)])
-
-    # morphism
-    f0 = VectorSpaceMorphismF2(A0, cc.chain(0), np.eye(cc.chain(0).dimension)[:, suppImageLogOp])
-    f1 = VectorSpaceMorphismF2(A1, cc.chain(1), np.eye(cc.chain(1).dimension)[:, suppLogOp])
-    f = ChainMorphism(A, cc, [f0, f1])
+    logOp = color_logical_horizontal(distance, distance)
+    f = hom_measurement(cc, logOp)
+    A = f.source
     gf = g.times(f)
 
     # cone(f) and cone(g.f): cone(h)_i = h.target_i (+) h.source_{i-1}
@@ -919,7 +1017,67 @@ def ccmcTOtcmc(distance: int):
     homSec = HomotopySectionRetraction(section, retraction, Homotopy)
 
     return homSec, f, g
-    
+
+
+def ccmcTOtccoker(distance: int):
+    """
+    Translates the cone describing the measurement of a logical operator of the color code to a 
+    cokernel of the toric code.
+
+    PARAMETER
+        distance (int): distance size of the color code
+    RETURN 
+        homSec (HomotopySectionRetraction): homotopy section between the mapping cone of
+            A -> cc -> tc (+) tc and its cokernel
+        X (Grid): grid of the mapping cone
+    """
+    # read in data
+    homSecCCtoTC, _, _ = ccTOtc(distance)
+    cc = homSecCCtoTC.section.source
+    g = homSecCCtoTC.section
+
+    logOp = color_logical_horizontal(distance, distance)
+    f = hom_measurement(cc, logOp)
+    gf = g.times(f)
+
+    assert mod2.kernel(gf.morphism(0).morphism).shape[0] == 0 and mod2.kernel(gf.morphism(1).morphism).shape[0] == 0, "g.f is assumed to be injective"
+
+    X = build_mapping_cone_grid(gf)
+
+    sdrPert = X.apply_hpl()
+    homSec = sdrPert.perturbedHomotopySection 
+
+    return homSec, X
+
+
+def gross_logical_gh() -> np.ndarray:
+    """
+    Explicit representative of the X-type logical X(g, h) of the Gross code, encoded in the
+    conventions of GrossCode().complex: monomial x^a y^b has index a * ySize + b (Kronecker order
+    x (x) y), and exponents are negated because pcm = d_0 is the transpose of the shift-matrix
+    blocks, i.e. it acts as multiplication by [B(x^-1, y^-1) | A(x^-1, y^-1)].
+
+    RETURNS
+        logOp (np.ndarray): shape (2 * xSize * ySize,), commutes with every check of the Gross code
+    """
+    xSize = 12
+    ySize = 6
+    x, y = sympy.symbols('x y')
+    g = x + x**2 * y + (1+x) * y**2 + x**2 * y**3 + y**4
+    h = 1 + (1+x) * y + y**2 + (1+x) * y**3
+
+    def poly_to_vectorspacef2(poly) -> np.ndarray:
+        vec = np.zeros(xSize * ySize, dtype=np.uint8)
+        for term in sympy.Add.make_args(sympy.expand(poly)):
+            coeff, monom = term.as_coeff_Mul()
+            powers = monom.as_powers_dict()
+            a = (-int(powers.get(x, 0))) % xSize
+            b = (-int(powers.get(y, 0))) % ySize
+            vec[a * ySize + b] ^= int(coeff) % 2
+        return vec
+
+    return np.concatenate([poly_to_vectorspacef2(g), poly_to_vectorspacef2(h)])
+
 
 def grossmcTOcoker():
     """
@@ -927,51 +1085,11 @@ def grossmcTOcoker():
         homSec (HomotopySectionRetraction): homotopy section data between the the mapping cone and the cokernel 
         X (Grid): grid of the mapping cone
     """
-    xSize = 12
-    ySize = 6
     gross = GrossCode()
-    H = gross.H
-    x, y = sympy.symbols('x y')
-    g = x + x**2 * y + (1+x) * y**2 + x**2 * y**3 + y**4
-    h = 1 + (1+x) * y + y**2 + (1+x) * y**2
+    logOp = gross_logical_gh()
+    f = hom_measurement(gross.complex, logOp)
 
-    def poly_to_vectorspacef2(poly) -> np.ndarray:
-        """
-        computes the vector: x^a y^b |-> e_{a + lb}
-
-        PARAMETERS
-            poly (sympy.Expr): Laurent polynomial in x, y
-        RETURNS
-            vec (np.ndarray): coefficient vector in F_2^{xSize * ySize}, shape (xSize * ySize,)
-        """
-        vec = np.zeros(xSize * ySize, dtype=np.uint8)
-        for term in sympy.Add.make_args(sympy.expand(poly)):
-            coeff, monom = term.as_coeff_Mul()
-            powers = monom.as_powers_dict()
-            a = int(powers.get(x, 0)) % xSize
-            b = int(powers.get(y, 0)) % ySize
-            vec[a + xSize * b] ^= int(coeff) % 2
-        return vec
-
-    logOp = np.concatenate([poly_to_vectorspacef2(g), poly_to_vectorspacef2(h)])
-    dimA1 = len(np.nonzero(logOp)[0])
-    suppLogOp = np.nonzero(logOp)[0]
-
-    imageLogOp = (H @ logOp) 
-    dimA0 = len(np.nonzero(imageLogOp)[0])
-    suppImageLogOp = np.nonzero(imageLogOp)[0]
-
-    A0 = VectorSpaceF2(dimA0)
-    A1 = VectorSpaceF2(dimA1)
-    HRes = H[np.ix_(suppImageLogOp, suppLogOp)]
-
-    A = ChainComplex([A0, A1], [VectorSpaceMorphismF2(A1, A0, HRes)])
-
-    f0 = VectorSpaceMorphismF2(A0, gross.complex.chain(0), np.eye(gross.complex.chain(0).dimension)[:, suppImageLogOp])
-    f1 = VectorSpaceMorphismF2(A1, gross.complex.chain(1), np.eye(gross.complex.chain(1).dimension)[:, suppLogOp])
-    f = ChainMorphism(A, gross.complex, [f0, f1])
-
-    assert mod2.kernel(f0.morphism).shape[0] == 0 and mod2.kernel(f1.morphism).shape[0] == 0, "f is assumed to be injective"
+    assert mod2.kernel(f.morphism(0).morphism).shape[0] == 0 and mod2.kernel(f.morphism(1).morphism).shape[0] == 0, "f is assumed to be injective"
 
     X = build_mapping_cone_grid(f)
     
