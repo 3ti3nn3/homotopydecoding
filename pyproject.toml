@@ -27,3 +27,6 @@ sims = [
 
 [tool.setuptools.packages]
 find = {}
+
+[tool.setuptools.package-data]
+"homotopydecoding.code" = ["qtanner_data/*.csv", "qtanner_data/*/*.mtx"]

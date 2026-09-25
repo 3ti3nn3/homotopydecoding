@@ -1,5 +1,8 @@
 from .codes import Code, CodeFamily
 from .classiccode import *
+import csv
+from pathlib import Path
+from scipy.io import mmread
 from scipy.sparse import csr_matrix
 from ..category.laurentring import *
 from sympy import Matrix, symbols
@@ -167,6 +170,89 @@ class QuantumTensorOneChain(Code):
     
     def __repr__(self):
         return f"Q (x) C_0 code [[{self.n}, {self.k}, {self.d}]]"
+
+
+class QTannerCode(Code):
+    """
+    Class to define a quantum Tanner code from the qtanner-search database
+    (https://aleverrier.github.io/qtanner-search/best_codes/), read from the parity check matrices
+    stored in code/qtanner_data (see qtanner_fetch.py to download more).
+
+    PARAMETERS
+        n (int): number of qubits
+        k (int): number of logical qubits
+        d (int): upper bound on the distance of the code as reported by the database (found with m4ri)
+        qLevel (int): level of qubit encoding in code
+        complex (ChainComplex): underlying chain comlpex of a CSS code
+        H (scipy.sparse): sparse parity check matrix
+        codeId (str): identifier of the code in the database
+        group (str): group the code is built from
+    """
+    dataDir = Path(__file__).parent / "qtanner_data"
+
+    def __init__(self, codeId=None, track=None, n=None, k=None, d=None, group=None):
+        """
+        Select the code either by codeId or by properties, e.g. QTannerCode(n=288, k=12). If several
+        stored codes match the properties, the one with the largest distance bound is taken.
+
+        PARAMETERS
+            codeId (str): identifier of the code in the database, see QTannerCode.available
+            track (str): local code of the database ("633", "844" or "212"), inferred from the index if None
+            n (int): number of qubits
+            k (int): number of logical qubits
+            d (int): distance upper bound as reported by the database
+            group (str): group the code is built from, as reported by the database, e.g. "SmallGroup(8,1)"
+        """
+        info = self._lookup(codeId, track, n=n, k=k, d_ub=d, group=group)
+        codeId = info["code_id"]
+        folder = self.dataDir / info["track"]
+        Hx = csr_matrix(mmread(folder / f"{codeId}__Hx.mtx")).astype(int)
+        Hz = csr_matrix(mmread(folder / f"{codeId}__Hz.mtx")).astype(int)
+        Hx.data %= 2
+        Hz.data %= 2
+        Hx.eliminate_zeros()
+        Hz.eliminate_zeros()
+        if ((Hx @ Hz.T).data % 2).any():
+            raise ValueError("Hx and Hz do not commute, so they do not define a CSS code.")
+
+        # X- and Z-checks enter the chain complex C_2 --Hz^T--> C_1 --Hx--> C_0 symmetrically
+        C0, C1, C2 = VectorSpaceF2(Hx.shape[0]), VectorSpaceF2(Hx.shape[1]), VectorSpaceF2(Hz.shape[0])
+        complex = ChainComplex([C0, C1, C2], [VectorSpaceMorphismF2(C1, C0, Hx), VectorSpaceMorphismF2(C2, C1, Hz.transpose().tocsr())])
+        self.codeId = codeId
+        self.group = info["group"]
+        super().__init__(Hx.shape[1], int(info["k"]), int(info["d_ub"]), 1, complex)
+
+    @classmethod
+    def available(cls, track=None, **filters):
+        """
+        Lists the codes stored locally.
+
+        PARAMETERS
+            track (str): only codes of this local code of the database
+            filters: only codes whose index column (n, k, d_ub, group) equals the given value
+        RETURN
+            list of dicts with keys code_id, track, group, n, k, d_ub
+        """
+        with open(cls.dataDir / "index.csv", newline="") as f:
+            rows = list(csv.DictReader(f))
+        return [r for r in rows
+                if (track is None or r["track"] == str(track))
+                and all(r[key] == str(value) for key, value in filters.items())]
+
+    @classmethod
+    def _lookup(cls, codeId, track, **filters):
+        filters = {key: value for key, value in filters.items() if value is not None}
+        if codeId is not None:
+            filters["code_id"] = codeId
+        if not filters:
+            raise ValueError("Specify codeId or some of n, k, d, group.")
+        matches = cls.available(track, **filters)
+        if not matches:
+            raise ValueError(f"No stored qTanner code matches {filters}, see QTannerCode.available.")
+        return max(matches, key=lambda r: int(r["d_ub"]))
+
+    def __repr__(self):
+        return f"qTanner code [[{self.n}, {self.k}, <={self.d}]] ({self.group})"
 
 
 class ToricCodeFamily(CodeFamily):
