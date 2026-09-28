@@ -303,13 +303,14 @@ def fit_curves(probabilities: list[float], distances: list[int], failures: list[
 
 def format(x, xErr):
     """
-    Format x ± xErr as '(x ± xErr) × 10^exp'.
-    
+    Format x ± xErr as '(x ± xErr) × 10^exp', or just 'x ± xErr' if exp is 0 (i.e. 1 <= |x| < 10), where the
+    parentheses and the power of ten would only be noise.
+
     PARAMETERS
         x (float): value
         xErr (float): its error
-    RETURNS 
-        str: (x ± xErr) × 10^exp
+    RETURNS
+        str: (x ± xErr) × 10^exp, or x ± xErr for exp = 0
     """
     if xErr <= 0:
         raise ValueError("xErr must be positive")
@@ -328,6 +329,9 @@ def format(x, xErr):
 
     xStr = f"{round(xS, decimals):.{decimals}f}"
     xErrStr = f"{round(xErrS, decimals):.{decimals}f}"
+
+    if exponent == 0:
+        return f"{xStr} \\pm {xErrStr}"
 
     return f"({xStr} \\pm {xErrStr}) \\times 10^{{{exponent}}}"
 

@@ -381,7 +381,12 @@ class ChainComplex(Object):
         return homology, projection, inclusion
 
     def homology(self, i: int) -> Object:
-        return self._homology(i)[0]
+        _assert_vectorspacef2(self)
+        Z = self.cycles(i).morphism.transpose()
+        B = self.boundaries(i).morphism.transpose()
+        dimB = B.shape[0]
+        pivots = mod2.pivot_rows(vstack((B, Z)).tocsr())
+        return VectorSpaceF2(sum(1 for p in pivots if p >= dimB))
 
     def homology_projection(self, i: int) -> Morphism:
         return self._homology(i)[1]
