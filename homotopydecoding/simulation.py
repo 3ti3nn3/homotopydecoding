@@ -10,16 +10,11 @@ from scipy.sparse import csr_matrix
 from scipy.optimize import curve_fit
 
 
+# running decoding simulations
 def peak_rss_gb():
     """
-    Peak resident set size (real OS memory, including numpy/scipy C buffers) of this process
-    since it started, in GB. Replaces tracemalloc, which was never start()-ed and in any case
-    only tracks Python-heap allocations, not the numpy/scipy C buffers this code mostly uses.
-
-    ru_maxrss is reported in bytes on macOS but kilobytes on Linux (POSIX leaves the unit
-    unspecified), hence the platform check. It's a high-water mark that never decreases within
-    a process, so comparing it before/after a block shows whether that block pushed the
-    process's overall peak higher - not how much memory the block itself used.
+    Peak resident set size of this process since it started, including the C buffers of numpy/scipy. It never
+    decreases, so comparing it before and after a block shows whether the block raised the peak.
 
     RETURN
         peakRssGb (float): peak RSS in GB
@@ -31,21 +26,27 @@ def peak_rss_gb():
 
 def simulate_decoding(distance: int, probability: float, runs: int, code, decoder, logger):
     """
+    Simulates decoding of independent bit flip errors: draws errors, computes the syndromes, decodes them and counts
+    the corrections with a wrong syndrome (invalid) or a nontrivial logical class (failures).
+
     PARAMETERS
-        distance (int):
-        probability (float): error probability
-        runs (int): number of error-syndrome-corrections rounds
-        code (Code): quantum error correciton code
+        distance (int): distance of the code, only returned for bookkeeping
+        probability (float): error probability per qubit
+        runs (int): number of error-syndrome-correction rounds
+        code (Code): quantum error correction code
         decoder (Decoder): decoder
-        logger (logging.Logger): progress logger; None disables logging
-    RETURNS
+        logger (logging.Logger | None): progress logger, None disables logging
+    RETURN
         distance (int): distance
-        probability (int): error probability
+        probability (float): error probability
         runs (int): number of runs
-        invalid (int): number of invalid corrections
-        failures (int): count of logical failures
+        invalids (int): number of corrections with a wrong syndrome
+        failures (int): number of logical failures
     """
     def log(msg):
+        """
+        Logs msg if there is a logger.
+        """
         if logger is not None:
             logger.info(msg)
 
@@ -155,24 +156,92 @@ def simulate_decoding(distance: int, probability: float, runs: int, code, decode
     return distance, probability, runs, invalids, failures
 
 
-def scan_data(probabilities: list[float], distances: list[int], failures: list[float], runs: list[int], methods: list[str] | None = None, max_likelihood_factor: float = 1e3):
+# fitting the threshold and formatting the fitted values
+def fit_curves(probabilities: list[float], distances: list[int], failures: list[int], runs: list[int]): 
     """
-    Computes the curves of a scan plot, i.e. the data sinter.plot_error_rate draws (best estimate and
-    the asymmetric error band), such that the plot can be recreated with full control (e.g. pgfplots).
+    Fits the failure rates with A + B x + C x^2, x = (p - pT) d^(1/nu), starting from the median probability as
+    threshold guess, since scipy's default of 1 lets the fit collapse.
 
     PARAMETERS
-        probabilities (list[float]): list of probabilities, shape (n,)
-        distances (list[int]): list of distances, shape (n,)
-        failures (list[float]): list of the number of logical failures, shape (n,)
-        runs (list[int]): list of the number of runs, shape (n,)
-        methods (list[str] | None): list of the method of each point, shape (n,). If None the curves are
-            distinguished by the distance only.
-        max_likelihood_factor (float): width of the error band, same meaning as sinter's
-            highlight_max_likelihood_factor
-    RETURNS
-        data (dict): {key: {"x": p, "y": pf, "yerr_minus": pf - low, "yerr_plus": high - pf}} with lists sorted
-            by p. key is the distance d if methods is None, otherwise the tuple (method, d). pf is nan
-            if there were no failures, as in the plot.
+        probabilities (list[float]): error probabilities, shape (n,)
+        distances (list[int]): distances, shape (n,)
+        failures (list[int]): numbers of logical failures, shape (n,)
+        runs (list[int]): numbers of runs, shape (n,)
+    RETURN
+        pFail (function): fit function
+        popt (np.ndarray): fitted A, B, C, pT, nu
+        pcov (np.ndarray): their covariance
+    """
+    failureRate = [f/n for f, n in zip(failures, runs)]
+
+    def pFail(var, A, B, C, pT, nu):
+        """
+        The fit function A + B x + C x^2 with x = (p - pT) d^(1/nu).
+        """
+        p, d = var
+        x = (p - pT) * d**(1/nu)
+        return A + B * x + C * x**2
+
+    # scipy defaults every parameter to 1, which is nowhere near pT for most datasets and lets the fit
+    # collapse to a degenerate minimum (nu -> 0, B, C -> 0). The median probability is a robust threshold
+    # guess for "detail" data, which is deliberately taken zoomed in around the threshold.
+    p0 = [sum(failureRate) / len(failureRate), 0, 0, sorted(probabilities)[len(probabilities) // 2], 1]
+    popt, pcov = curve_fit(pFail, (probabilities, distances), failureRate, p0=p0, maxfev=int(10e6))
+
+    return pFail, popt, pcov
+
+
+def format(x, xErr):
+    """
+    Formats x +- xErr as LaTeX '(x \\pm xErr) \\cdot 10^{exp}' with one significant digit of the error, or as
+    'x \\pm xErr' if exp is 0.
+
+    PARAMETERS
+        x (float): value, nonzero
+        xErr (float): its error, positive
+    RETURN
+        text (str): the formatted value
+    """
+    if xErr <= 0:
+        raise ValueError("xErr must be positive")
+    if x == 0:
+        raise ValueError("x must be nonzero")
+
+    exponent = math.floor(math.log10(abs(x)))
+    scale = 10 ** exponent
+
+    xS = x / scale
+    xErrS = xErr / scale
+
+    sig_figs = 1
+    err_exp = math.floor(math.log10(abs(xErrS)))
+    decimals = max(sig_figs - 1 - err_exp, 0)
+
+    xStr = f"{round(xS, decimals):.{decimals}f}"
+    xErrStr = f"{round(xErrS, decimals):.{decimals}f}"
+
+    if exponent == 0:
+        return f"{xStr} \\pm {xErrStr}"
+
+    return f"({xStr} \\pm {xErrStr}) \\cdot 10^{{{exponent}}}"
+
+
+# curve data and matplotlib figures of the simulation results
+def scan_data(probabilities: list[float], distances: list[int], failures: list[float], runs: list[int], methods: list[str] | None = None, max_likelihood_factor: float = 1e3):
+    """
+    The curves of a scan plot as sinter.plot_error_rate draws them (best estimate and asymmetric error band), to
+    recreate the plot with full control, e.g. with pgfplots.
+
+    PARAMETERS
+        probabilities (list[float]): probabilities, shape (n,)
+        distances (list[int]): distances, shape (n,)
+        failures (list[float]): numbers of logical failures, shape (n,)
+        runs (list[int]): numbers of runs, shape (n,)
+        methods (list[str] | None): method of each point, shape (n,), None to distinguish curves by distance only
+        max_likelihood_factor (float): width of the error band, as sinter's highlight_max_likelihood_factor
+    RETURN
+        data (dict): {key: {"x": p, "y": pf, "yerr_minus": pf - low, "yerr_plus": high - pf}} sorted by p, key d or
+            (method, d), pf is nan without failures
     """
     if methods is None:
         methods = [None] * len(probabilities)
@@ -197,22 +266,18 @@ def scan_data(probabilities: list[float], distances: list[int], failures: list[f
     return data
 
 
-
 def threshold_plot_scan(probabilities: list[float], distances: list[int], failures: list[float], runs: list[int], title: str):
     """
-    Plots the threshold plot:
+    The scan plot of the failure rate over the error probability, one curve per distance, on logarithmic axes.
 
-    PARAMETERS 
-        probabilities (list[int]): error probability, shape (n,)
-        distances (list[int]): distance, shape (n,)
-        failure (list[float]): number of logical failures, shape (n,)
-        runs (list[int]): number of runs, shape (n,)
-            (probabilities[i], distances[i]) is a unique tuple of the threshold plot, no other point with the same 
-            variables should exist
-            (probabilities[i], distances[i], failures[i], runs[i]) belongs together
+    PARAMETERS
+        probabilities (list[float]): error probabilities, shape (n,)
+        distances (list[int]): distances, shape (n,), every (probability, distance) at most once
+        failures (list[float]): numbers of logical failures, shape (n,)
+        runs (list[int]): numbers of runs, shape (n,)
         title (str): title of the plot
-    RETURNS
-        fig (mathplotlib.pyplot.figure): figure
+    RETURN
+        fig (matplotlib.figure.Figure): figure
         data (dict): curves of the plot, see scan_data, keys are d
     """
     try: 
@@ -247,11 +312,17 @@ def threshold_plot_scan(probabilities: list[float], distances: list[int], failur
     ]
 
     def group_func(stat):
+        """
+        Groups the points by distance for sinter, labelled $d = {d}$.
+        """
         d = stat.json_metadata["d"]
         label = rf"$d = {d}$"
         return {"label": label, "sort": d}
 
     def x_func(stat):
+        """
+        The error probability of a point as x value for sinter.
+        """
         return stat.json_metadata["p"]
 
     sinter.plot_error_rate(
@@ -271,89 +342,21 @@ def threshold_plot_scan(probabilities: list[float], distances: list[int], failur
     return fig, scan_data(probabilities, distances, failures, runs)
 
 
-def fit_curves(probabilities: list[float], distances: list[int], failures: list[int], runs: list[int]): 
-    """
-    Fit curve parameters. 
-
-    PARAMETERS
-        probabilities (list[float]): list of error probabilites, shape (n,)
-        distances (list[int]): list of distances shape (n,)
-        failures (list[int]): number of logical fails (n,)
-        runs (list[int]): number of runs (n,)
-    RETURNS
-        pFail (func): fit function 
-        popt (array[float]): fit vlaues
-        pcov (array[array[float]]): fit valus covariance
-    """
-    failureRate = [f/n for f, n in zip(failures, runs)]
-
-    def pFail(var, A, B, C, pT, nu):
-        p, d = var
-        x = (p - pT) * d**(1/nu)
-        return A + B * x + C * x**2
-
-    # scipy defaults every parameter to 1, which is nowhere near pT for most datasets and lets the fit
-    # collapse to a degenerate minimum (nu -> 0, B, C -> 0). The median probability is a robust threshold
-    # guess for "detail" data, which is deliberately taken zoomed in around the threshold.
-    p0 = [sum(failureRate) / len(failureRate), 0, 0, sorted(probabilities)[len(probabilities) // 2], 1]
-    popt, pcov = curve_fit(pFail, (probabilities, distances), failureRate, p0=p0, maxfev=int(10e6))
-
-    return pFail, popt, pcov
-
-
-def format(x, xErr):
-    """
-    Format x ± xErr as '(x ± xErr) × 10^exp', or just 'x ± xErr' if exp is 0 (i.e. 1 <= |x| < 10), where the
-    parentheses and the power of ten would only be noise.
-
-    PARAMETERS
-        x (float): value
-        xErr (float): its error
-    RETURNS
-        str: (x ± xErr) × 10^exp, or x ± xErr for exp = 0
-    """
-    if xErr <= 0:
-        raise ValueError("xErr must be positive")
-    if x == 0:
-        raise ValueError("x must be nonzero")
-
-    exponent = math.floor(math.log10(abs(x)))
-    scale = 10 ** exponent
-
-    xS = x / scale
-    xErrS = xErr / scale
-
-    sig_figs = 1
-    err_exp = math.floor(math.log10(abs(xErrS)))
-    decimals = max(sig_figs - 1 - err_exp, 0)
-
-    xStr = f"{round(xS, decimals):.{decimals}f}"
-    xErrStr = f"{round(xErrS, decimals):.{decimals}f}"
-
-    if exponent == 0:
-        return f"{xStr} \\pm {xErrStr}"
-
-    return f"({xStr} \\pm {xErrStr}) \\times 10^{{{exponent}}}"
-
-
 def threshold_plot_detail(probabilities: list[float], distances: list[int], failures: list[float], runs: list[int], title: str):
     """
-    A threshold plot with two subfigure, one showing the zoomed in data, and the second the quality of the fit. 
+    Threshold plot with two panels, the data zoomed in around the threshold and the collapsed plot over
+    x = (p - pT) d^(1/nu) with the fitted curve, see fit_curves.
 
-    PARAMETERS 
-        probabilities (list[int]): error probability, shape (n,)
-        distances (list[int]): distance, shape (n,)
-        failure (list[float]): number of logical failures, shape (n,)
-        runs (list[int]): number of runs, shape (n,)
-            (probabilities[i], distances[i]) is a unique tuple of the threshold plot, no other point with the same 
-            variables should exist
-            (probabilities[i], distances[i], failures[i], runs[i]) belongs together
+    PARAMETERS
+        probabilities (list[float]): error probabilities, shape (n,)
+        distances (list[int]): distances, shape (n,), every (probability, distance) at most once
+        failures (list[float]): numbers of logical failures, shape (n,)
+        runs (list[int]): numbers of runs, shape (n,)
         title (str): title of the plot
-    RETURNS
-        fig (mathplotlib.pyplot.figure): figure
-        data (dict): {"curves": scan_data of the left panel, keys are d,
-            "collapse": {"curves": {d: {"x": collapsed x, "y": pf}}, "fit": {"x", "y"} of the fitted curve,
-                "params": {name: (value, error)} for A, B, C, pT, nu}}
+    RETURN
+        fig (matplotlib.figure.Figure): figure
+        data (dict): {"curves": scan_data of the left panel, "collapse": {"curves": {d: {"x", "y"}}, "fit": {"x", "y"},
+            "params": {name: (value, error)} for A, B, C, pT, nu}}
     """
     try: 
         plt.rcParams.update({
@@ -430,11 +433,17 @@ def threshold_plot_detail(probabilities: list[float], distances: list[int], fail
     ]
 
     def group_func(stat):
+        """
+        Groups the points by distance for sinter, labelled $d = {d}$.
+        """
         d = stat.json_metadata["d"]
         label = rf"$d = {d}$"
         return {"label": label, "sort": d}
 
     def x_func(stat):
+        """
+        The error probability of a point as x value for sinter.
+        """
         return stat.json_metadata["p"]
 
     sinter.plot_error_rate(
@@ -476,17 +485,17 @@ def threshold_plot_detail(probabilities: list[float], distances: list[int], fail
 
 def absolute_value_scan(probabilities: list[float], distances: list[int], methods: list[str], failures: list[float], runs: list[int], title: str):
     """
-    Plots a scan plot comparing the absolute error scaling. 
+    Scan plot comparing the failure rates of several methods, one curve per method and distance, on logarithmic axes.
 
     PARAMETERS
-        probabilities (list[float]): list of probabilities
-        distances (list[int]): list of distances 
-        methods (list[str]): list of the desriboption method
-        failures (list[float]): list of the number of logical failures
-        runs (list[rung]): list of the number of runs
+        probabilities (list[float]): error probabilities, shape (n,)
+        distances (list[int]): distances, shape (n,)
+        methods (list[str]): method of each point, shape (n,)
+        failures (list[float]): numbers of logical failures, shape (n,)
+        runs (list[int]): numbers of runs, shape (n,)
         title (str): title of the plot
-    RETURNS
-        fig (mathplotlib.pyplot.figure): figure
+    RETURN
+        fig (matplotlib.figure.Figure): figure
         data (dict): curves of the plot, see scan_data, keys are (method, d)
     """
     try: 
@@ -521,12 +530,18 @@ def absolute_value_scan(probabilities: list[float], distances: list[int], method
     ]
 
     def group_func(stat):
+        """
+        Groups the points by method and distance for sinter.
+        """
         d = stat.json_metadata["d"]
         m = stat.json_metadata["method"]
         label = rf"{m}, $d = {d}$"
         return {"label": label, "sort": (m, d)}
 
     def x_func(stat):
+        """
+        The error probability of a point as x value for sinter.
+        """
         return stat.json_metadata["p"]
 
     sinter.plot_error_rate(

@@ -13,13 +13,15 @@ from ..code.quantumcode import ToricCode, ColorCode, GrossCode
 from ..code.classiccode import RepititionCode, HammingCode
 
 
-# quantum tensor classsical code to classical
+# quantum code tensor classical code -> homology of the quantum code tensor classical code
 def qcTOc(q: Code, c: Code) -> HomotopySectionRetraction:
     """
-    PARRAMETERS
+    Homotopy section Q (x) C -> H(Q) (x) C, from the canonical retract of Q onto its homology and the identity on C.
+
+    PARAMETERS
         q (Code): quantum code
         c (Code): classical code
-    RETURNS
+    RETURN
         homSec (HomotopySectionRetraction): Q (x) C -> H(Q) (x) C
     """
     qChain = q.complex
@@ -35,12 +37,14 @@ def qcTOc(q: Code, c: Code) -> HomotopySectionRetraction:
 
 def fttcTOrep(distance: int, length: int):
     """
+    Homotopy section from the toric code tensored with a repetition code to its homology tensored with the
+    repetition code, see qcTOc.
+
     PARAMETERS
-        distance (int): distance/lattice size of the toric code and half the length of the repetition code
+        distance (int): distance/lattice size of the toric code
         length (int): length of the repetition code
-    RETURNS
-        homSec (HomotopySectionRetraction): homotopy section data between the fault complex of the toric code
-            repetition code
+    RETURN
+        homSec (HomotopySectionRetraction): TC (x) Rep -> H(TC) (x) Rep
     """
     tc = ToricCode(distance, distance)
     rep = RepititionCode(length)
@@ -50,10 +54,13 @@ def fttcTOrep(distance: int, length: int):
 
 def tchammingTOhamming(distance: int):
     """
+    Homotopy section from the toric code tensored with the Hamming code to its homology tensored with the Hamming
+    code, see qcTOc.
+
     PARAMETERS
         distance (int): distance/lattice size of the toric code
     RETURN
-        homSec (HomotopySectionRetration): homotopy section retraction from toric code tensor hamming code to hamming code
+        homSec (HomotopySectionRetraction): TC (x) Hamming -> H(TC) (x) Hamming
     """
     tc = ToricCode(distance, distance)
     hamming = HammingCode()
@@ -61,14 +68,16 @@ def tchammingTOhamming(distance: int):
     return qcTOc(tc, hamming)
 
 
-# quantum tensor classical code to quantum code
+# quantum code tensor classical code -> quantum code tensor homology of the classical code
 def qcTOq(q: Code, c: Code) -> HomotopySectionRetraction:
     """
+    Homotopy section Q (x) C -> Q (x) H(C), from the identity on Q and the canonical retract of C onto its homology.
+
     PARAMETERS
         q (Code): quantum code
         c (Code): classical code
-    RETURNS
-        homSec (HomotopySectionRetraction): homotopy section Q (x) C -> Q (x) H(C)
+    RETURN
+        homSec (HomotopySectionRetraction): Q (x) C -> Q (x) H(C)
     """
     qChain = q.complex
     qId = ChainMorphism.identity(qChain)
@@ -84,12 +93,13 @@ def qcTOq(q: Code, c: Code) -> HomotopySectionRetraction:
 
 def fttcTOtc(distance: int, length: int):
     """
+    Homotopy section from the fault complex of the toric code, TC (x) Rep^*, to the toric code, see qcTOq.
+
     PARAMETERS
         distance (int): distance/lattice size of the toric code
         length (int): length of the repetition code
-    RETURNS
-        homSec (HomotopySectionRetraction): homotopy section data between the fault complex of the 
-            toric code and the toric code
+    RETURN
+        homSec (HomotopySectionRetraction): TC (x) Rep^* -> TC (x) H(Rep^*)
     """
     repT = Code.from_complex(RepititionCode(length).complex.dual(), length)
     tc = ToricCode(distance, distance)
@@ -99,10 +109,12 @@ def fttcTOtc(distance: int, length: int):
 
 def tchammingdualTOtc(distance: int):
     """
+    Homotopy section from the toric code tensored with the dual Hamming code to the toric code, see qcTOq.
+
     PARAMETERS
         distance (int): distance/lattice size of the toric code
-    RETURNS
-        homSec (HomotopySectionRetraction): homotopy section from the toric code tensored the hamming code to the toric code
+    RETURN
+        homSec (HomotopySectionRetraction): TC (x) Hamming^* -> TC (x) H(Hamming^*)
     """
     tc = ToricCode(distance, distance)
     hammingT = Code.from_complex(HammingCode().complex.dual(), HammingCode().distance)
@@ -110,16 +122,18 @@ def tchammingdualTOtc(distance: int):
     return qcTOq(tc, hammingT)
 
 
-# triangle and square toric code
+# triangular and square toric code
 def tctriangleTOtcsquare(latticeSize: int):
     """
-    PARAEMETERS
+    Homotopy section from the triangular toric code to the square toric code, from the homological perturbation lemma
+    applied to the grid of the triangular toric code with explicit per-position data.
+
+    PARAMETERS
         latticeSize (int): lattice size
-    RETURNS
-        homSec (HomtopySectionRetraction): perturbed homotopy section data 
-            from triangula toric code to squared toric code
+    RETURN
+        homSec (HomotopySectionRetraction): the perturbed homotopy section
         X (Grid): grid of the triangular toric code
-        Y (Grid): grid of the squared toric code
+        Y (Grid): grid of the square toric code
     """
     latticeX = latticeSize
     latticeY = latticeX
@@ -184,12 +198,14 @@ def tctriangleTOtcsquare(latticeSize: int):
 
 def tcsquareTOtctriangle(latticSize: int): 
     """
-    PARAEMETERS
-        latticeSize (int): lattice size
-    RETURNS
-        homSec (HomotopySectionRetraction): perturbed special deformation retract, special deformation 
-            retract between squared toric code and squared toric code
-        X (Grid): grid of the squared toric code
+    Homotopy section from the square toric code to the triangular toric code, the reverse of tctriangleTOtcsquare
+    with zero homotopy.
+
+    PARAMETERS
+        latticSize (int): lattice size
+    RETURN
+        homSec (HomotopySectionRetraction): square -> triangular -> square
+        X (Grid): grid of the square toric code
         Y (Grid): grid of the triangular toric code
     """
     homRet, Y, X = tctriangleTOtcsquare(latticSize)
@@ -202,16 +218,18 @@ def tcsquareTOtctriangle(latticSize: int):
     return homSec, X, Y
 
 
-# honeycomb and square toric cod
+# honeycomb and square toric code
 def tchoneyTOtcsquare(latticeSize: int):
     """
-    PARAEMETERS
+    Homotopy section from the honeycomb toric code to the square toric code, from the homological perturbation lemma
+    applied to the grid of the honeycomb toric code with explicit per-position data.
+
+    PARAMETERS
         latticeSize (int): lattice size
-    RETURNS
-        homSec (HomotopySectionRetraction): homotopy section betwee the honeycomb toric code 
-            and the square toric code 
-        X (Grid): honeycomb toric code grid 
-        Y (Grid): square toric code grid 
+    RETURN
+        homSec (HomotopySectionRetraction): the perturbed homotopy section
+        X (Grid): grid of the honeycomb toric code
+        Y (Grid): grid of the square toric code
     """
     latticeX = latticeSize
     latticeY = latticeX
@@ -276,12 +294,14 @@ def tchoneyTOtcsquare(latticeSize: int):
 
 def tcsquareTOtchoney(latticeSize: int):
     """
+    Homotopy section from the square toric code to the honeycomb toric code, the reverse of tchoneyTOtcsquare with
+    zero homotopy.
+
     PARAMETERS
         latticeSize (int): lattice size
-    RETURNS
-        homSec (HomotopySectionRetraction): homotopy section between the square toric code
-            and the honeycomb toric code
-        X (Grid): gird of the square toric code
+    RETURN
+        homSec (HomotopySectionRetraction): square -> honeycomb -> square
+        X (Grid): grid of the square toric code
         Y (Grid): grid of the honeycomb toric code
     """
     homRet, Y, X = tchoneyTOtcsquare(latticeSize)
@@ -294,21 +314,20 @@ def tcsquareTOtchoney(latticeSize: int):
     return homSec, X, Y
 
 
-# color code to toric code
+# color code -> two toric codes
 def _cc_tc_ancillar_morphisms(distance: int):
     """
-    Shared construction behind ccTOtc()/ccTOtcAux(): builds the three chain morphisms that the
-    color code's per-degree dimension splits into, dim(cc) == dim(tc_blue) + dim(tc_green) +
-    dim(ancillar) in every degree (ccTOtc() retracts the ancillar summand away as contractible
-    clutter; ccTOtcAux() keeps it and exposes the resulting isomorphism directly).
+    The chain maps from the color code onto the blue toric code, the green toric code and an ancillar complex, whose
+    dimensions add up to the color code in every degree. Shared by ccTOtc, which retracts the ancillar part away, and
+    ccTOtcAux, which keeps it.
 
     PARAMETERS
         distance (int): distance/lattice size of the color code
-    RETURNS
+    RETURN
         ccTOtcBlue (ChainMorphism): cc -> tc_blue
         ccTOtcGreen (ChainMorphism): cc -> tc_green
         ccTOtcAncillar (ChainMorphism): cc -> ancillar
-        colorBlockSize (int): xBlocks * ySize, needed by ccTOtc() to build its homotopy witness
+        colorBlockSize (int): xBlocks * ySize, needed by ccTOtc for its homotopy
     """
 
     # R = F2[x^{+-}, y^{+-}]/(x^l - 1, x^m - 1)
@@ -340,31 +359,25 @@ def _cc_tc_ancillar_morphisms(distance: int):
 
     def color(a: int, b: int) -> int:
         """
-        Determines the color of a monomial with exponents a and b. 
+        The color of the monomial x^a y^b.
 
         PARAMETERS
             a (int): exponent of x
             b (int): exponent of y
-        RETURNS
-            c (int): color
-                0: red
-                1: green
-                2: blue
+        RETURN
+            c (int): color, 0 red, 1 green, 2 blue
         """
         return (b - a) % unitSize 
 
     def exponents_xy_to_uv(a: int, b: int) -> tuple[int, int, int]:
         """
-        Calculates the exponent of the new coordinates in R'=F_2[x^{+-(3+c)}, (xy)^{+-}] based on the coordinates of a monomial. 
+        The color and the exponents of a monomial x^a y^b in the coordinates of R' = F2[x^{+-(3+c)}, (xy)^{+-}].
 
-        PARAEMTERS
+        PARAMETERS
             a (int): exponent of x
             b (int): exponent of y
-        RETURNS
-            c (int): color 
-                0: red 
-                1: green
-                2: blue
+        RETURN
+            c (int): color, 0 red, 1 green, 2 blue
             p (int): exponent of (x^(3+c))^p
             q (int): exponent of (xy)^q
         """
@@ -375,13 +388,13 @@ def _cc_tc_ancillar_morphisms(distance: int):
 
     def exponents_uv_to_xy(c: int, p: int, q: int) -> tuple[int, int]:
         """
-        Computes the x and y exponent given p and q exponentes of colored subring. 
+        The exponents of x and y of a monomial given by its color and its exponents in R', inverting exponents_xy_to_uv.
 
         PARAMETERS
             c (int): color
             p (int): u exponent
             q (int): v exponent
-        RETURNS
+        RETURN
             a (int): x exponent
             b (int): y exponent
         """
@@ -389,10 +402,10 @@ def _cc_tc_ancillar_morphisms(distance: int):
 
     def projection_color() -> np.ndarray:
         """
-        Permutation R_l -> R'_l (+) x R'_l (+) x^2 R'_l, valid for any l divisible by 3.
+        The permutation R_l -> R'_l (+) x R'_l (+) x^2 R'_l sorting the monomials by color, for l divisible by 3.
 
-        RETURNS
-            p (np.ndarry): projection matrix 
+        RETURN
+            p (np.ndarray): permutation matrix
         """
         projection = np.zeros((blockSize, blockSize), dtype=np.uint8)
         for a in range(xSize):
@@ -403,27 +416,25 @@ def _cc_tc_ancillar_morphisms(distance: int):
 
     def get_monomial_exponents(monom) -> tuple[int, int]:
         """
-        Returns the exponents of a monomial sympy expression.
+        The exponents of a sympy monomial x^a y^b.
 
-        PARAEMTERS
-            monomial (sympy.expression): monomial x^a * y^b
-        RETURNS
-            powers (tuple(int, int)): x-exponent, y-exponent
+        PARAMETERS
+            monom (sympy.Expr): monomial x^a * y^b
+        RETURN
+            powers (tuple[int, int]): x exponent, y exponent
         """
         powers = monom.as_powers_dict()
         return int(powers.get(x, 0)), int(powers.get(y, 0))
 
     def sum_xy_to_uv(expr: sympy.Expr) -> sympy.Expr:
         """
-        Rewrites a Laurent polynomial in the ambient x, y (every term must land in color 0, i.e.
-        be a genuine element of R'_l) as the same polynomial in Rprime's own x, y, which stand
-        for the x^unitSize and (xy) generators respectively. Applies exponents_xy_to_uv term by
-        term, since that function only handles a single monomial's exponents at a time.
+        Rewrites a Laurent polynomial in x, y whose terms all have color 0 as a polynomial in the generators of R', applying
+        exponents_xy_to_uv term by term.
 
         PARAMETERS
             expr (sympy.Expr): Laurent polynomial in the ambient x, y
-        RETURNS
-            native (sympy.Expr): the same polynomial in Rprime's native x, y
+        RETURN
+            native (sympy.Expr): the same polynomial in the x, y of R'
         """
         result = 0
         for term in sympy.Add.make_args(sympy.expand(expr)):
@@ -437,16 +448,15 @@ def _cc_tc_ancillar_morphisms(distance: int):
 
     def Rprime_module_morphism_vectorspacesf2(matrix: sympy.Matrix, targetColors: list[int], sourceColors: list[int]) -> np.ndarray:
         """
-        Expands a matrix of monomials in x, y (each entry routing between the color blocks named
-        by targetColors/sourceColors) into the corresponding dense 0/1 matrix acting on the
-        block-coordinate (color, p, q) vector space, valid for any l divisible by 3.
+        Expands a matrix of monomials between color blocks into the 0/1 matrix acting on the (color, p, q) coordinates, for
+        l divisible by 3.
 
         PARAMETERS
-            matrix (sympy.Matrix): 
-            targetColor list(int): list of the target colors, shape(rows)
-            sourceColor list(int): list of the source colors, shape(cols)
-        RETURNS
-            
+            matrix (sympy.Matrix): monomials in x, y
+            targetColors (list[int]): color of every row
+            sourceColors (list[int]): color of every column
+        RETURN
+            matrix (np.ndarray): the matrix over F2
         """
         rows, cols = matrix.shape
         RprimeMorphism = np.zeros((rows * colorBlockSize, cols * colorBlockSize), dtype=np.uint8)
@@ -468,13 +478,13 @@ def _cc_tc_ancillar_morphisms(distance: int):
 
     def rotate_vectorspacef2(aMaps: list[int], bMaps: list[int]):
         """
-        Computes the mapping from R' to the square toric code.
+        The map from R' to the square toric code, substituting x^a = z^p w^q and y^b = z^p w^q.
 
         PARAMETERS
-            a list(int): p, q exponents of the new coordinates, x^a = z^p * w^q
-            b list(int): p, q exponents of the new coordinates, y^b = z^p * w^q
-        RETURNS
-            matrix np.ndarray: F2-vector spaces 
+            aMaps (list[int]): p, q exponents of x
+            bMaps (list[int]): p, q exponents of y
+        RETURN
+            matrix (np.ndarray): the map over F2
         """
         cols = xBlocks * ySize 
         rows = cols
@@ -659,10 +669,13 @@ def _cc_tc_ancillar_morphisms(distance: int):
 
 def ccTOtc(distance: int):
     """
+    Homotopy section from the color code to two copies of the toric code (blue and green), retracting the ancillar part
+    of _cc_tc_ancillar_morphisms away.
+
     PARAMETERS
         distance (int): distance/lattice size of the color code
-    RETURNS
-        ccTOtcHom (HomotopySectionRetraction): homotopy section cc -> tc -> cc
+    RETURN
+        ccTOtcHom (HomotopySectionRetraction): homotopy section cc -> tc (+) tc -> cc
         ccTOtcBlue (ChainMorphism): cc -> tc_blue
         ccTOtcGreen (ChainMorphism): cc -> tc_green
     """
@@ -700,10 +713,13 @@ def ccTOtc(distance: int):
 
     def split_inverse(degree):
         """
-        Stacks the Blue/Green/ancillar encoding maps at a given degree into one map into the
-        combined target, inverts it (it's square: dim(cc) == dim(Blue)+dim(Green)+dim(ancillar)),
-        and splits the columns of that inverse back into per-summand blocks - the summands live
-        along the columns of the inverse (not the rows: inverting swaps source and target).
+        Inverts the stacked blue, green and ancillar maps in a degree, which is square, and splits the inverse into its
+        columns per summand.
+
+        PARAMETERS
+            degree (int): the degree
+        RETURN
+            blue, green, ancillar (csr_matrix): the columns of the inverse belonging to each summand
         """
         blueDim = ccTOtcBlue.target.chain(degree).dimension
         greenDim = ccTOtcGreen.target.chain(degree).dimension
@@ -766,17 +782,14 @@ def ccTOtc(distance: int):
 
 def ccTOtcAux(distance: int):
     """
-    Computes the genuine chain isomorphism cc ~= tc_blue (+) tc_green (+) ancillar - unlike
-    ccTOtc(), which retracts the ancillar summand away as contractible clutter and only returns
-    a homotopy equivalence cc -> tc_blue (+) tc_green, this keeps the ancillar piece and returns
-    both directions of the actual isomorphism (dim(cc) == dim(tc_blue) + dim(tc_green) +
-    dim(ancillar) in every degree, so the stacked encoding map is square and invertible).
+    The chain isomorphism cc ~= tc_blue (+) tc_green (+) ancillar in both directions. Unlike ccTOtc, the ancillar part
+    is kept, so the stacked map is square and invertible.
 
     PARAMETERS
         distance (int): distance/lattice size of the color code
-    RETURNS
+    RETURN
         f (ChainMorphism): cc -> tc_blue (+) tc_green (+) ancillar
-        fInv (ChainMorphism): tc_blue (+) tc_green (+) ancillar -> cc, f's two-sided inverse
+        fInv (ChainMorphism): tc_blue (+) tc_green (+) ancillar -> cc, the inverse of f
     """
     ccTOtcBlue, ccTOtcGreen, ccTOtcAncillar, _ = _cc_tc_ancillar_morphisms(distance)
 
@@ -802,16 +815,18 @@ def ccTOtcAux(distance: int):
     return f, fInv
 
 
-# fault complex color code to faul complex toric code
+# fault complex of the color code -> fault complexes of two toric codes
 def ftccTOfttc(distance: int):
     """
-    PARAMETERS 
+    Homotopy section from the fault complex of the color code to the fault complexes of two toric codes, the tensor
+    product of ccTOtc with the identity on the dual repetition code.
+
+    PARAMETERS
         distance (int): lattice size of the color code/toric code, half the length of the repetition code
-    RETURNS
-        homSec (HomotopySectionRetraction): homotopy section between the color code fault complex and the 
-            two toric code faul complex
-        ftccTOfttcBlue (ChainMorphism): projection of the color code fault complex to the first toric code fault complex 
-        ftccTOfttcGreen (ChainMorphism): projection of the color code fault complex to the second toric code fault complex 
+    RETURN
+        homSec (HomotopySectionRetraction): homotopy section between the fault complexes
+        ftccTOfttcBlue (ChainMorphism): projection onto the first toric code fault complex
+        ftccTOfttcGreen (ChainMorphism): projection onto the second toric code fault complex
     """
     rep = RepititionCode(2 * distance).complex
     repId = ChainMorphism.identity(rep)
@@ -826,14 +841,14 @@ def ftccTOfttc(distance: int):
     return homSec, ftccTOfttcBlue, ftccTOfttcGreen
 
 
-# mapping cone homotopies
+# mapping cones as grids
 def build_mapping_cone_grid(f: ChainMorphism):
     """
-    Embeds the mapping cone into the height-3 mapping cone. 
+    Embeds the mapping cone of f into a grid of height 3.
 
     PARAMETERS
-        f (ChainMorphism): chain morphism from an auxilliary system 
-    RETURNS
+        f (ChainMorphism): chain map from an auxiliary system
+    RETURN
         X (Grid): grid of the mapping cone
     """
     A = f.source
@@ -853,15 +868,14 @@ def build_mapping_cone_grid(f: ChainMorphism):
 # Ide's homological measurement of the toric code
 def hom_measurement(q: ChainComplex, logOp: np.ndarray = None) -> ChainMorphism:
     """
-    Computes the attaching morphism of the measurment of a logical operator.
+    The attaching chain map of Ide's homological measurement of a logical operator L, from the auxiliary system A to Q.
 
-    PAREMETERS
+    PARAMETERS
         q (ChainComplex): quantum code complex
-        logOp (np.ndarray, optional): explicit representative of the logical operator, shape
-            (dim(q.chain(1)),). Defaults to q's own canonical H_1 basis vector (via
-            homology_inclusion(1)) when not given.
-    RETURNS
-        f (ChainMorphism): f: A -> Q where A is the auxiliary system build for a logical operator L in Q_1
+        logOp (np.ndarray | None): representative of the logical operator, shape (dim(q.chain(1)),), the first basis
+            vector of homology_inclusion(1) if None
+    RETURN
+        f (ChainMorphism): A -> Q
     """
     pcm = q.differential(0).morphism.toarray()
 
@@ -887,12 +901,15 @@ def hom_measurement(q: ChainComplex, logOp: np.ndarray = None) -> ChainMorphism:
 
     return f
 
+
 def mcTOcoker(distance: int):
     """
+    Homotopy section from the mapping cone of the measurement of a toric code logical to its cokernel.
+
     PARAMETERS
-        distance (int): distance of the repetition code
-    RETURNS
-        homSec (HomotopySectionRetraction): homotopy section data between the the mapping cone and the cokernel 
+        distance (int): distance of the toric code
+    RETURN
+        homSec (HomotopySectionRetraction): mapping cone -> cokernel
         X (Grid): grid of the mapping cone
     """
     tc = ToricCode(distance, distance).complex
@@ -908,15 +925,17 @@ def mcTOcoker(distance: int):
     return homSec, X
 
 
+# Ide's homological measurement of the color code and the gross code
 def color_logical_horizontal(xSize: int, ySize: int):
     """
+    The irreducible X-type logical X(L, R) of the color code winding around the x-direction, with L = sum_n x^(3n)
+    (1 + x^2) and R = sum_n x^(3n) (1 + x), of weight 4 xSize / 3.
+
     PARAMETERS
-        xSize (int): size of the color code in x-direction, dividable by 3
-        ySize (int): size of the color code in y-direction, dividable by 3
-    RETURNS
-        logOp (np.ndarray): irreducible X-type logical X(L, R) winding around the x-direction,
-            with L = sum_n x^(3n) (1 + x^2) and R = sum_n x^(3n) (1 + x); shape (2 * xSize * ySize,),
-            weight 4 * xSize / 3, monomial x^a y^b has index a * ySize + b (Kronecker order)
+        xSize (int): size of the color code in x-direction, divisible by 3
+        ySize (int): size of the color code in y-direction, divisible by 3
+    RETURN
+        logOp (np.ndarray): shape (2 * xSize * ySize,), monomial x^a y^b has index a * ySize + b
     """
     assert xSize % 3 == 0, "xSize not a multiple of 3."
     assert ySize % 3 == 0, "ySize not a multiple of 3."
@@ -935,6 +954,14 @@ def color_logical_horizontal(xSize: int, ySize: int):
         R += x**(3*n) * r
 
     def poly_to_vectorspacef2(poly) -> np.ndarray:
+        """
+        The coefficient vector of a polynomial in x, y over F2, with x^a y^b at index a * ySize + b.
+
+        PARAMETERS
+            poly (sympy.Expr): the polynomial
+        RETURN
+            vec (np.ndarray): shape (xSize * ySize,)
+        """
         vec = np.zeros(xSize * ySize, dtype=np.uint8)
         for term in sympy.Add.make_args(sympy.expand(poly)):
             coeff, monom = term.as_coeff_Mul()
@@ -947,16 +974,17 @@ def color_logical_horizontal(xSize: int, ySize: int):
     return np.concatenate([poly_to_vectorspacef2(L), poly_to_vectorspacef2(R)])
 
 
-# Ide's homologiccal measurement of the color code
-def ccmcTOtcmc(distance: int):
+def ccConeTOtcNoAuxCone(distance: int):
     """
-    Translates the cone describing the measurement of a logical operator of the color code to a 
-    cone on the toric code.
+    Homotopy section from the mapping cone of the measurement of a color code logical, cone(f: A -> cc), to the mapping
+    cone on the two toric codes, cone(g f: A -> tc (+) tc), with g from ccTOtc.
 
-    PARAMETER
-        distance (int): distance size of the color code
-    RETURN 
-        homSec (HomotopySectionRetraction): cone(A_log -> cc) ~ cone(A -> cc -> tc (+) tc)
+    PARAMETERS
+        distance (int): distance of the color code
+    RETURN
+        homSec (HomotopySectionRetraction): cone(f) -> cone(g f) -> cone(f)
+        f (ChainMorphism): A -> cc, the measurement
+        g (ChainMorphism): cc -> tc (+) tc
     """
     # read in data
     homSecCCtoTC, _, _ = ccTOtc(distance)
@@ -967,6 +995,14 @@ def ccmcTOtcmc(distance: int):
     homotopy = homSecCCtoTC.homotopy
 
     def homotopyAt(k):
+        """
+        The homotopy of ccTOtc in degree k, zero outside its degrees.
+
+        PARAMETERS
+            k (int): degree
+        RETURN
+            h (VectorSpaceMorphismF2): cc_k -> cc_{k+1}
+        """
         if 0 <= k < len(homotopy):
             return homotopy[k]
         return VectorSpaceMorphismF2.zero(cc.chain(k), cc.chain(k + 1))
@@ -1019,46 +1055,123 @@ def ccmcTOtcmc(distance: int):
     return homSec, f, g
 
 
-def ccmcTOtccoker(distance: int):
+def ccConeTOtcNoAuxCoker(distance: int):
     """
-    Translates the cone describing the measurement of a logical operator of the color code to a 
-    cokernel of the toric code.
+    Homotopy section from the mapping cone of the measurement of a color code logical, cone(f: A -> cc), to the cokernel
+    of g f: A -> tc (+) tc. Composes ccConeTOtcNoAuxCone, cone(f) -> cone(g f), with the homological perturbation lemma
+    on the grid of cone(g f), cone(g f) -> coker(g f).
 
-    PARAMETER
-        distance (int): distance size of the color code
-    RETURN 
-        homSec (HomotopySectionRetraction): homotopy section between the mapping cone of
-            A -> cc -> tc (+) tc and its cokernel
-        X (Grid): grid of the mapping cone
+    PARAMETERS
+        distance (int): distance of the color code
+    RETURN
+        homSec (HomotopySectionRetraction): cone(A -> cc) -> coker(A -> cc -> tc (+) tc)
+        X (Grid): grid of the mapping cone of g f
     """
-    # read in data
-    homSecCCtoTC, _, _ = ccTOtc(distance)
-    cc = homSecCCtoTC.section.source
-    g = homSecCCtoTC.section
-
-    logOp = color_logical_horizontal(distance, distance)
-    f = hom_measurement(cc, logOp)
+    # cone(f) -> cone(g.f)
+    coneHomSec, f, g = ccConeTOtcNoAuxCone(distance)
     gf = g.times(f)
 
     assert mod2.kernel(gf.morphism(0).morphism).shape[0] == 0 and mod2.kernel(gf.morphism(1).morphism).shape[0] == 0, "g.f is assumed to be injective"
 
+    # cone(g.f) -> coker(g.f)
     X = build_mapping_cone_grid(gf)
-
     sdrPert = X.apply_hpl()
-    homSec = sdrPert.perturbedHomotopySection 
+    cokerHomSec = sdrPert.perturbedHomotopySection
+
+    homSec = coneHomSec.compose(cokerHomSec)
+
+    return homSec, X
+
+
+def ccConeTOtcAuxCone(distance: int):
+    """
+    Homotopy section from the mapping cone of the measurement of a color code logical, cone(f: A -> cc), to the mapping
+    cone on the two toric codes and the ancillar complex, cone(g f: A -> tc (+) tc (+) aux), with g from ccTOtcAux.
+    Since g is an isomorphism, so is [[g, 0], [0, id_A]], and the homotopy is zero.
+
+    PARAMETERS
+        distance (int): distance of the color code
+    RETURN
+        homSec (HomotopySectionRetraction): cone(f) -> cone(g f) -> cone(f) with zero homotopy
+        f (ChainMorphism): A -> cc, the measurement
+        g (ChainMorphism): cc -> tc (+) tc (+) aux
+    """
+    # read in data
+    g, gInv = ccTOtcAux(distance)
+    cc = g.source
+    tc = g.target
+
+    logOp = color_logical_horizontal(distance, distance)
+    f = hom_measurement(cc, logOp)
+    A = f.source
+    gf = g.times(f)
+
+    # cone(f) and cone(g.f): cone(h)_i = h.target_i (+) h.source_{i-1}
+    coneF = f.cone()
+    coneGF = gf.cone()
+    length = max(len(coneF.chains), len(coneGF.chains))
+
+    # section = [[g, 0], [0, id_A]]: cone(f) -> cone(g.f)
+    sectionList = [
+        VectorSpaceMorphismF2._block_morphism(
+            [cc.chain(i), A.chain(i - 1)], [tc.chain(i), A.chain(i - 1)],
+            {(0, 0): g.morphism(i), (1, 1): VectorSpaceMorphismF2.identity(A.chain(i - 1))},
+        )
+        for i in range(length)
+    ]
+    section = ChainMorphism(coneF, coneGF, sectionList)
+
+    # retraction = [[g^-1, 0], [0, id_A]]: cone(g.f) -> cone(f), a chain map since g^-1 . g.f = f
+    retractionList = [
+        VectorSpaceMorphismF2._block_morphism(
+            [tc.chain(i), A.chain(i - 1)], [cc.chain(i), A.chain(i - 1)],
+            {(0, 0): gInv.morphism(i), (1, 1): VectorSpaceMorphismF2.identity(A.chain(i - 1))},
+        )
+        for i in range(length)
+    ]
+    retraction = ChainMorphism(coneGF, coneF, retractionList)
+
+    # retraction . section = id_cone(f) exactly, so the homotopy is zero
+    homSec = HomotopySectionRetraction.zero(section, retraction)
+
+    return homSec, f, g
+
+
+def ccConeTOtcAuxCoker(distance: int): 
+    """
+    Homotopy section from the mapping cone of the measurement of a color code logical, cone(f: A -> cc), to the cokernel
+    of g f: A -> tc (+) tc (+) aux. Composes ccConeTOtcAuxCone, cone(f) -> cone(g f), with the homological perturbation
+    lemma on the grid of cone(g f), cone(g f) -> coker(g f).
+
+    PARAMETERS
+        distance (int): distance of the color code
+    RETURN
+        homSec (HomotopySectionRetraction): cone(A -> cc) -> coker(A -> cc -> tc (+) tc (+) aux)
+        X (Grid): grid of the mapping cone of g f
+    """
+    # cone(f) -> cone(g.f)
+    coneHomSec, f, g = ccConeTOtcAuxCone(distance)
+    gf = g.times(f)
+
+    assert mod2.kernel(gf.morphism(0).morphism).shape[0] == 0 and mod2.kernel(gf.morphism(1).morphism).shape[0] == 0, "g.f is assumed to be injective"
+
+    # cone(g.f) -> coker(g.f)
+    X = build_mapping_cone_grid(gf)
+    sdrPert = X.apply_hpl()
+    cokerHomSec = sdrPert.perturbedHomotopySection
+
+    homSec = coneHomSec.compose(cokerHomSec)
 
     return homSec, X
 
 
 def gross_logical_gh() -> np.ndarray:
     """
-    Explicit representative of the X-type logical X(g, h) of the Gross code, encoded in the
-    conventions of GrossCode().complex: monomial x^a y^b has index a * ySize + b (Kronecker order
-    x (x) y), and exponents are negated because pcm = d_0 is the transpose of the shift-matrix
-    blocks, i.e. it acts as multiplication by [B(x^-1, y^-1) | A(x^-1, y^-1)].
+    The X-type logical X(g, h) of the gross code in the conventions of GrossCode().complex, with x^a y^b at index
+    a * ySize + b. The exponents are negated, since pcm = d_0 multiplies by [B(x^-1, y^-1) | A(x^-1, y^-1)].
 
-    RETURNS
-        logOp (np.ndarray): shape (2 * xSize * ySize,), commutes with every check of the Gross code
+    RETURN
+        logOp (np.ndarray): shape (2 * xSize * ySize,), commutes with every check of the gross code
     """
     xSize = 12
     ySize = 6
@@ -1067,6 +1180,14 @@ def gross_logical_gh() -> np.ndarray:
     h = 1 + (1+x) * y + y**2 + (1+x) * y**3
 
     def poly_to_vectorspacef2(poly) -> np.ndarray:
+        """
+        The coefficient vector of a polynomial in x, y over F2, with x^a y^b at index a * ySize + b.
+
+        PARAMETERS
+            poly (sympy.Expr): the polynomial
+        RETURN
+            vec (np.ndarray): shape (xSize * ySize,)
+        """
         vec = np.zeros(xSize * ySize, dtype=np.uint8)
         for term in sympy.Add.make_args(sympy.expand(poly)):
             coeff, monom = term.as_coeff_Mul()
@@ -1081,8 +1202,10 @@ def gross_logical_gh() -> np.ndarray:
 
 def grossmcTOcoker():
     """
-    RETURNS
-        homSec (HomotopySectionRetraction): homotopy section data between the the mapping cone and the cokernel 
+    Homotopy section from the mapping cone of the measurement of the gross code logical X(g, h) to its cokernel.
+
+    RETURN
+        homSec (HomotopySectionRetraction): mapping cone -> cokernel
         X (Grid): grid of the mapping cone
     """
     gross = GrossCode()

@@ -1,48 +1,92 @@
 from __future__ import annotations
 import sympy
 from sympy.physics.quantum import TensorProduct
-from sympy.physics.quantum.tensorproduct import tensor_product_simp
 from .category import *
+from .. import toolbox
 
 
 class SymbolicObject(Object):
     """
-    Class to define objects of a purely formal/symbolic category: atomic named objects, plus their
-    direct sums and tensor products, with no internal structure (no dimension, no matrix). Used to
-    manipulate a chain complex/grid algebraically (build up composite expressions, print them as
-    LaTeX) without ever needing a concrete linear-algebra realization of the objects/morphisms.
-
-    An object is one of:
-        atom (name): a named generator, e.g. SymbolicObject.atom('A')
-        oplus/otimes of a flat tuple of sub-objects (built via .oplus()/.otimes(), never directly)
-        zero: the zero object
-        identity: the tensor unit
+    Object of a purely formal category, used to manipulate chain complexes and grids algebraically and print them as
+    LaTeX without a concrete realization. An object is a named atom, the zero object, the tensor unit (identity), or an
+    oplus/otimes of a flat tuple of objects.
     """
     def __init__(self, op: str, parts: tuple = (), name: str = None):
+        """
+        Stores the node of the expression tree, use atom, zero, identity, oplus and otimes instead.
+
+        PARAMETERS
+            op (str): "atom", "zero", "identity", "oplus" or "otimes"
+            parts (tuple[SymbolicObject]): the parts of an oplus/otimes node
+            name (str | None): the name of an atom
+        """
         self._op = op
         self._parts = parts
         self._name = name
 
     @classmethod
     def atom(cls, name: str) -> SymbolicObject:
+        """
+        PARAMETERS
+            name (str): name of the object, e.g. 'A'
+        RETURN
+            atom (SymbolicObject): the named object
+        """
         return cls("atom", name=name)
 
     @classmethod
     def identity(cls) -> SymbolicObject:
+        """
+        RETURN
+            unit (SymbolicObject): the tensor unit
+        """
         return cls("identity")
 
     @classmethod
     def zero(cls) -> SymbolicObject:
+        """
+        RETURN
+            zero (SymbolicObject): the zero object
+        """
         return cls("zero")
 
     @property
     def object(self) -> SymbolicObject:
+        """
+        RETURN
+            object (SymbolicObject): self
+        """
         return self
 
-    def is_zero(self) -> bool:
-        return self._op == "zero"
+    # direct sums and tensor products
+    def oplus(self, other: SymbolicObject) -> SymbolicObject:
+        """
+        PARAMETERS
+            other (SymbolicObject): the second summand
+        RETURN
+            sum (SymbolicObject): self (+) other, flattened
+        """
+        return self._combine("oplus", other)
+
+    def otimes(self, other: SymbolicObject) -> SymbolicObject:
+        """
+        PARAMETERS
+            other (SymbolicObject): the second factor
+        RETURN
+            product (SymbolicObject): self (x) other, flattened
+        """
+        return self._combine("otimes", other)
 
     def _combine(self, op: str, other: SymbolicObject) -> SymbolicObject:
+        """
+        The flat oplus/otimes node of self and other, dropping the neutral element (zero for oplus, identity for otimes).
+
+        PARAMETERS
+            op (str): "oplus" or "otimes"
+            other (SymbolicObject): the second operand
+        RETURN
+            combined (SymbolicObject): the flattened node
+        """
         if not isinstance(other, SymbolicObject):
             raise ValueError("other unexpected class object.")
         absorbing = "zero" if op == "oplus" else "identity"
@@ -54,13 +98,23 @@ class SymbolicObject(Object):
         otherParts = other._parts if other._op == op else (other,)
         return SymbolicObject(op, parts=selfParts + otherParts)
 
-    def oplus(self, other: SymbolicObject) -> SymbolicObject:
-        return self._combine("oplus", other)
-
-    def otimes(self, other: SymbolicObject) -> SymbolicObject:
-        return self._combine("otimes", other)
+    # comparison, duality and substitution
+    def is_zero(self) -> bool:
+        """
+        RETURN
+            zero (bool): True for the zero object
+        """
+        return self._op == "zero"
 
     def compare(self, other: Object) -> bool:
+        """
+        Whether other is the same expression tree.
+
+        PARAMETERS
+            other (Object): the object to compare with
+        RETURN
+            equal (bool): True if they agree
+        """
         if not isinstance(other, SymbolicObject) or self._op != other._op:
             return False
         if self._op == "atom":
@@ -72,6 +126,12 @@ class SymbolicObject(Object):
         return True
 
     def dual(self) -> SymbolicObject:
+        """
+        The dual, with every atom A replaced by A^*.
+
+        RETURN
+            dual (SymbolicObject): the dual object
+        """
         if self._op in ("oplus", "otimes"):
             return SymbolicObject(self._op, parts=tuple(p.dual() for p in self._parts))
         if self._op == "atom":
@@ -80,9 +140,13 @@ class SymbolicObject(Object):
 
     def replace(self, old: SymbolicObject, new: SymbolicObject) -> SymbolicObject:
         """
-        Structural substitution: returns a copy of self with every subexpression that compares
-        equal to old replaced by new - the single mechanism for relabeling an object for nicer
-        LaTeX output later on.
+        A copy with every subexpression equal to old replaced by new, e.g. to relabel objects for the LaTeX output.
+
+        PARAMETERS
+            old (SymbolicObject): the subexpression to replace
+            new (SymbolicObject): its replacement
+        RETURN
+            replaced (SymbolicObject): the substituted object
         """
         if self.compare(old):
             return new
@@ -93,23 +157,23 @@ class SymbolicObject(Object):
 
 class SymbolicMorphism(Morphism):
     """
-    Class to define morphisms of the purely formal/symbolic category (see SymbolicObject): atomic
-    named maps, plus their composites, direct sums, tensor products and sums, kept in a simplified
-    normal form under a small, fixed set of rewrite rules (identity/zero elimination, zero-sum
-    cancellation, and functoriality of oplus/otimes over composition) rather than by ever proving
-    an identity algebraically - see Morphism.verifiable, which this backend sets to False so the
-    various _check_structure() methods across the codebase skip checks they can't decide.
-
-    A morphism is one of:
-        atom (name): a named generator, e.g. SymbolicMorphism.atom('f', A, B): A -> B
-        compose of a flat tuple of factors (f0, f1, ...) meaning f0 . f1 . ...
-        oplus/otimes of a flat tuple of parts
-        sum of a tuple of (sign, morphism) terms, sign in {+1, -1}
-        zero, identity
+    Morphism of the formal category of SymbolicObject: a named atom, zero, identity, a composition (f0, f1, ...) meaning
+    f0 . f1 . ..., an oplus/otimes of parts, or a sum of (sign, morphism) terms. Expressions are kept in a normal form
+    by a few rewrite rules, but equalities cannot be proven, so verifiable is False.
     """
     verifiable = False
 
     def __init__(self, op: str, source: SymbolicObject, target: SymbolicObject, parts: tuple = (), name: str = None):
+        """
+        Stores the node of the expression tree, use atom, zero, identity and the operations instead.
+
+        PARAMETERS
+            op (str): "atom", "zero", "identity", "compose", "oplus", "otimes" or "sum"
+            source (SymbolicObject): the source
+            target (SymbolicObject): the target
+            parts (tuple): the factors/parts, or the (sign, morphism) terms of a sum
+            name (str | None): the name of an atom
+        """
         self.source = source
         self.target = target
         self._op = op
@@ -118,14 +182,35 @@ class SymbolicMorphism(Morphism):
 
     @classmethod
     def atom(cls, name: str, source: SymbolicObject, target: SymbolicObject) -> SymbolicMorphism:
+        """
+        PARAMETERS
+            name (str): name of the map, e.g. 'f'
+            source (SymbolicObject): the source
+            target (SymbolicObject): the target
+        RETURN
+            atom (SymbolicMorphism): the named map source -> target
+        """
         return cls("atom", source, target, name=name)
 
     @classmethod
     def identity(cls, sourcetarget: SymbolicObject) -> SymbolicMorphism:
+        """
+        PARAMETERS
+            sourcetarget (SymbolicObject): source and target
+        RETURN
+            identity (SymbolicMorphism): id
+        """
         return cls("identity", sourcetarget, sourcetarget)
 
     @classmethod
     def zero(cls, source: SymbolicObject = None, target: SymbolicObject = None) -> SymbolicMorphism:
+        """
+        PARAMETERS
+            source (SymbolicObject | None): the source, the zero object if None
+            target (SymbolicObject | None): the target, the zero object if None
+        RETURN
+            zero (SymbolicMorphism): 0
+        """
         if source is None:
             source = SymbolicObject.zero()
         if target is None:
@@ -134,45 +219,60 @@ class SymbolicMorphism(Morphism):
 
     @property
     def morphism(self):
+        """
+        RETURN
+            morphism (SymbolicMorphism): self
+        """
         return self
 
     def _check_structure(self):
+        """
+        Nothing to check for a formal morphism.
+
+        RETURN
+            ok (bool): True
+        """
         return True
 
     def kind(self):
+        """
+        RETURN
+            kind (str): name of the class
+        """
         return type(self).__name__
 
-    def is_zero(self) -> bool:
-        """
-        True for a literal zero node, but also recursively for an oplus/otimes node whose parts
-        are all zero, or a sum with no surviving terms - so that e.g. a block-diagonal morphism
-        folded together from zero pieces (see _injections/_projections in chaincomplex.py) is
-        correctly recognized as zero even when folding didn't collapse it to a single zero node.
-        """
-        if self._op == "zero":
-            return True
-        if self._op in ("oplus", "otimes"):
-            return all(p.is_zero() for p in self._parts)
-        if self._op == "sum":
-            return not self._parts
-        if self._op == "compose":
-            return any(f.is_zero() for f in self._parts)
-        return False
-
-    def is_empty(self) -> bool:
-        return self.source.is_zero() or self.target.is_zero()
-
+    # arithmetic
     def plus(self, other: SymbolicMorphism) -> SymbolicMorphism:
+        """
+        PARAMETERS
+            other (SymbolicMorphism): map with the same source and target
+        RETURN
+            sum (SymbolicMorphism): self + other, with cancelling terms removed
+        """
         if not self.source.compare(other.source) or not self.target.compare(other.target):
             raise ValueError("Source and target must match for addition.")
         return self._sum(self._signed_terms(1), other._signed_terms(1))
 
     def minus(self, other: SymbolicMorphism) -> SymbolicMorphism:
+        """
+        PARAMETERS
+            other (SymbolicMorphism): map with the same source and target
+        RETURN
+            difference (SymbolicMorphism): self - other, with cancelling terms removed
+        """
         if not self.source.compare(other.source) or not self.target.compare(other.target):
             raise ValueError("Source and target must match for subtraction.")
         return self._sum(self._signed_terms(1), other._signed_terms(-1))
 
     def _signed_terms(self, sign: int) -> tuple:
+        """
+        The terms of self as a sum, each multiplied by sign.
+
+        PARAMETERS
+            sign (int): +1 or -1
+        RETURN
+            terms (tuple[tuple[int, SymbolicMorphism]]): (sign, morphism) pairs, empty for zero
+        """
         if self.is_zero():
             return ()
         if self._op == "sum":
@@ -180,6 +280,15 @@ class SymbolicMorphism(Morphism):
         return ((sign, self),)
 
     def _sum(self, leftTerms: tuple, rightTerms: tuple) -> SymbolicMorphism:
+        """
+        The sum of two lists of signed terms, cancelling equal terms of opposite sign.
+
+        PARAMETERS
+            leftTerms (tuple): (sign, morphism) pairs
+            rightTerms (tuple): (sign, morphism) pairs
+        RETURN
+            sum (SymbolicMorphism): zero, a single term, or a sum node
+        """
         terms = list(leftTerms)
         for sign, m in rightTerms:
             cancelled = False
@@ -198,12 +307,14 @@ class SymbolicMorphism(Morphism):
 
     def times(self, other: SymbolicMorphism) -> SymbolicMorphism:
         """
-        Composition self . other : other.source -> self.target. Rewrites (f (x) g) . (h (x) i) to
-        (f.h) (x) (g.i), and likewise for (+), whenever both sides are literal (x)/(+) nodes of the
-        same arity - the functoriality identities from the task - and eliminates identity/zero
-        factors, including at the seam where two flattened compose-chains meet (e.g. a projection
-        meeting an injection, see _injections/_projections in chaincomplex.py); anything left over
-        that doesn't reduce this way is kept as an explicit chain of factors.
+        Composition self . other, eliminating identities and zeros, distributing over sums and rewriting
+        (f (x) g) . (h (x) i) = (f.h) (x) (g.i) (likewise for (+)), also where two composition chains meet. What does
+        not reduce stays an explicit chain of factors.
+
+        PARAMETERS
+            other (SymbolicMorphism): map whose target is the source of self
+        RETURN
+            composition (SymbolicMorphism): self . other
         """
         if not self.source.compare(other.target):
             raise ValueError("Source of self must match target of other for composition.")
@@ -229,9 +340,12 @@ class SymbolicMorphism(Morphism):
 
     def _simplify_pair(self, other: SymbolicMorphism):
         """
-        Tries to reduce self . other (both assumed non-compose, or treated as opaque units) to
-        something simpler than a fresh 2-factor compose node; returns None if nothing applies, in
-        which case the caller falls back to (or extends) an explicit compose chain.
+        Reduces self . other by the rewrite rules of times, treating both as single factors.
+
+        PARAMETERS
+            other (SymbolicMorphism): the map applied first
+        RETURN
+            simplified (SymbolicMorphism | None): the reduced composition, None if no rule applies
         """
         if self._op == "identity":
             return other
@@ -257,7 +371,36 @@ class SymbolicMorphism(Morphism):
             return total
         return None
 
+    # direct sums, tensor products and block morphisms
+    def oplus(self, other: SymbolicMorphism) -> SymbolicMorphism:
+        """
+        PARAMETERS
+            other (SymbolicMorphism): the second summand
+        RETURN
+            sum (SymbolicMorphism): self (+) other, flattened
+        """
+        return self._combine("oplus", other)
+
+    def otimes(self, other: SymbolicMorphism) -> SymbolicMorphism:
+        """
+        PARAMETERS
+            other (SymbolicMorphism): the second factor
+        RETURN
+            product (SymbolicMorphism): self (x) other, flattened
+        """
+        return self._combine("otimes", other)
+
     def _combine(self, op: str, other: SymbolicMorphism) -> SymbolicMorphism:
+        """
+        The flat oplus/otimes node of self and other, dropping the trivial zero map 0 -> 0. Zero maps between nonzero
+        objects are kept, since they occupy a block.
+
+        PARAMETERS
+            op (str): "oplus" or "otimes"
+            other (SymbolicMorphism): the second operand
+        RETURN
+            combined (SymbolicMorphism): the flattened node
+        """
         if not isinstance(other, SymbolicMorphism):
             raise ValueError("other unexpected class object.")
         # the trivial 0->0 zero morphism is the identity element for oplus/otimes-folding (as
@@ -277,25 +420,55 @@ class SymbolicMorphism(Morphism):
         otherParts = other._parts if other._op == op else (other,)
         return SymbolicMorphism(op, newSource, newTarget, parts=selfParts + otherParts)
 
-    def oplus(self, other: SymbolicMorphism) -> SymbolicMorphism:
-        return self._combine("oplus", other)
-
-    def otimes(self, other: SymbolicMorphism) -> SymbolicMorphism:
-        return self._combine("otimes", other)
-
     @classmethod
     def _block_morphism(cls, sourceBlocks: list[SymbolicObject], targetBlocks: list[SymbolicObject], entries: dict) -> MatrixMorphism:
         """
-        Redirects to MatrixMorphism._block_morphism instead of the generic Morphism
-        implementation this would otherwise inherit: the generic injections/projections
-        construction is exactly correct but leaves every entry an unsimplified
-        "iota_i . f . pi_j" compose chain for this purely formal category (nothing collapses that
-        back to just f), where MatrixMorphism's real matrix-of-entries representation (backed by
-        sympy) renders and composes far better - see MatrixMorphism's class docstring.
+        Builds block morphisms as MatrixMorphism, since the generic construction leaves every entry an unsimplified
+        chain iota_i . f . pi_j in this formal category.
+
+        PARAMETERS
+            sourceBlocks (list[SymbolicObject]): the summands of the source
+            targetBlocks (list[SymbolicObject]): the summands of the target
+            entries (dict): {(i, j): sourceBlocks[j] -> targetBlocks[i]}, missing entries are zero
+        RETURN
+            block (MatrixMorphism): the block morphism
         """
         return MatrixMorphism._block_morphism(sourceBlocks, targetBlocks, entries)
 
+    # comparison
+    def is_zero(self) -> bool:
+        """
+        Whether self is zero: a zero node, an oplus/otimes of zeros, an empty sum, or a composition with a zero factor.
+
+        RETURN
+            zero (bool): True if self is zero by these rules
+        """
+        if self._op == "zero":
+            return True
+        if self._op in ("oplus", "otimes"):
+            return all(p.is_zero() for p in self._parts)
+        if self._op == "sum":
+            return not self._parts
+        if self._op == "compose":
+            return any(f.is_zero() for f in self._parts)
+        return False
+
+    def is_empty(self) -> bool:
+        """
+        RETURN
+            empty (bool): True if source or target is the zero object
+        """
+        return self.source.is_zero() or self.target.is_zero()
+
     def compare(self, other: Morphism) -> bool:
+        """
+        Whether other is the same expression tree, with the terms of a sum in any order.
+
+        PARAMETERS
+            other (Morphism): the map to compare with
+        RETURN
+            equal (bool): True if they agree
+        """
         if not isinstance(other, SymbolicMorphism) or self._op != other._op:
             return False
         if not self.source.compare(other.source) or not self.target.compare(other.target):
@@ -316,7 +489,14 @@ class SymbolicMorphism(Morphism):
             return not remaining
         return True
 
+    # duality and substitution
     def dual(self) -> SymbolicMorphism:
+        """
+        The dual map, reversing compositions and replacing every atom f by f^*.
+
+        RETURN
+            dual (SymbolicMorphism): target^* -> source^*
+        """
         if self._op == "compose":
             factors = tuple(f.dual() for f in reversed(self._parts))
             return SymbolicMorphism("compose", self.target.dual(), self.source.dual(), parts=factors)
@@ -332,10 +512,14 @@ class SymbolicMorphism(Morphism):
 
     def replace(self, old: SymbolicMorphism, new: SymbolicMorphism) -> SymbolicMorphism:
         """
-        Structural substitution: returns a copy of self with every subexpression that compares
-        equal to old replaced by new. The single mechanism for both relabeling a map for nicer
-        LaTeX output, and for declaring a composite known to vanish/simplify (replace it with
-        SymbolicMorphism.zero(...) or with a cleaner equivalent) after computing a result.
+        A copy with every subexpression equal to old replaced by new. Used to relabel maps for the LaTeX output and to
+        declare composites known to vanish or simplify.
+
+        PARAMETERS
+            old (SymbolicMorphism): the subexpression to replace
+            new (SymbolicMorphism): its replacement
+        RETURN
+            replaced (SymbolicMorphism): the substituted map
         """
         if self.compare(old):
             return new
@@ -348,224 +532,209 @@ class SymbolicMorphism(Morphism):
         return self
 
 
-def _object_parts(obj: SymbolicObject) -> list:
-    """
-    The block decomposition of a SymbolicObject for matrix purposes: the parts of an oplus node,
-    or a single-element list for anything else (atom, identity, zero) - so a 1x1 MatrixMorphism
-    can represent a plain (non-oplus) map without special-casing it everywhere.
-    """
-    if obj._op == "oplus":
-        return list(obj._parts)
-    return [obj]
-
-
-def _fold_parts(parts: list[SymbolicObject]) -> SymbolicObject:
-    total = parts[0]
-    for part in parts[1:]:
-        total = total.oplus(part)
-    return total
-
-
-def _describe_object(obj: SymbolicObject) -> str:
-    """
-    Lightweight, non-LaTeX description of a SymbolicObject for error messages (e.g.
-    MatrixMorphism._shape_error) - full LaTeX rendering lives in latexexport.py, which is
-    downstream of this module, so it can't be called from here without a circular import; these
-    messages are developer-facing debug output, not diagram text, so a short structural summary is
-    enough.
-    """
-    if obj._op == "atom":
-        return obj._name
-    if obj._op in ("oplus", "otimes"):
-        return f"{obj._op}({len(obj._parts)} parts)"
-    return obj._op
-
-
-def _to_sympy(m: SymbolicMorphism):
-    """
-    Converts a SymbolicMorphism expression tree into a sympy expression built from
-    noncommutative Symbols (one per atom name, so distinct atoms never accidentally collide or
-    commute), with sympy multiplication kept in the same circle-notation order as
-    SymbolicMorphism's own "compose parts are applied right-to-left" convention (m._parts =
-    [f0, f1, ..., fn] means f0 . f1 . ... . fn, fn applied first) - _to_sympy(f0) * _to_sympy(f1)
-    * ... in that same left-to-right order. That's what lets MatrixMorphism.times() implement
-    composition as literal sympy Matrix multiplication self.matrix * other.matrix (see times()'s
-    docstring), and what lets _entry_latex() print a Mul's .args directly without reordering them.
-
-    Only ever called on a single block entry pulled out of a Grid (an atom, "zero", "identity", a
-    compose chain of those, a sign-sum of those, or - e.g. for a tensor-product bicomplex's d0/d1,
-    built as f (x) id / id (x) g - an otimes of those) - never on an oplus node, since
-    MatrixMorphism represents block structure itself via the matrix, not via nested oplus nodes.
-
-    An otimes node becomes a genuine sympy.physics.quantum.TensorProduct of its (recursively
-    converted) legs, not one opaque symbol per whole expression: that's what lets
-    tensor_product_simp (applied to every entry after +/-/* , see _simplify()) collapse
-    (f (x) g) . (f' (x) g') into (f . f') (x) (g . g') the way an actual tensor-product-of-
-    complexes composition should, instead of leaving two composed otimes block entries as an
-    opaque, un-combinable product of two unrelated-looking symbols.
-    """
-    if m._op == "atom":
-        return sympy.Symbol(m._name, commutative=False)
-    if m._op == "identity":
-        return sympy.Integer(1)
-    if m._op == "zero":
-        return sympy.Integer(0)
-    if m._op == "compose":
-        result = sympy.Integer(1)
-        for factor in m._parts:
-            result = result * _to_sympy(factor)
-        return result
-    if m._op == "sum":
-        return sum((_to_sympy(term) if sign == 1 else -_to_sympy(term)) for sign, term in m._parts)
-    if m._op == "otimes":
-        return TensorProduct(*(_to_sympy(part) for part in m._parts))
-    raise ValueError(f"Cannot convert a {m._op!r} SymbolicMorphism node to a matrix entry directly.")
-
-
-def _simplify_entry(expr):
-    """
-    Canonical form for a single matrix entry after +/-/* : sympy.expand() (distributes sums over
-    products, the same as before TensorProduct entries existed) followed by tensor_product_simp on
-    each additive term that actually contains a TensorProduct - collapsing composed tensor-product
-    factors, e.g. (f (x) g) * (f' (x) g') -> (f . f') (x) (g . g') (see _to_sympy's otimes case).
-    tensor_product_simp only accepts a bare Mul of TensorProducts, so a term is left untouched if
-    it doesn't have that shape (e.g. a plain scalar/atom term with no TensorProduct in it at all).
-    """
-    expanded = sympy.expand(expr)
-    terms = expanded.args if isinstance(expanded, sympy.Add) else (expanded,)
-    simplified = []
-    for term in terms:
-        if term.has(TensorProduct) and isinstance(term, sympy.Mul):
-            try:
-                term = tensor_product_simp(term)
-            except TypeError:
-                pass
-        simplified.append(term)
-    return sympy.Add(*simplified)
-
-
-def _simplify_matrix(matrix: sympy.Matrix) -> sympy.Matrix:
-    return matrix.applyfunc(_simplify_entry)
-
-
 class MatrixMorphism(Morphism):
     """
-    A morphism between two direct sums, oplus(sourceParts) -> oplus(targetParts), represented as
-    a sympy.Matrix of entries (one sympy expression per (target part, source part) pair) instead
-    of SymbolicMorphism's own oplus-of-injection/atom/projection-compose-chains representation -
-    see Morphism._block_morphism (category.py), whose generic injection/projection construction is
-    exactly correct but leaves those chains entirely unsimplified for a purely symbolic category
-    (nothing there ever collapses "iota_i . f . pi_j" back down to just f in its (i, j) slot).
-    Building the matrix directly from the sparse block entries, and letting sympy's own
-    polynomial/noncommutative arithmetic do +/- and composition, sidesteps that: it composes via
-    real matrix multiplication and gets sympy's mature zero-cancellation for free.
-
-    Convention: matrix[i][j] is the block sourceParts[j] -> targetParts[i] (rows = target parts,
-    columns = source parts) - the usual "rows = target" convention for the matrix of a linear map
-    (so that e.g. row i reads as "targetParts[i] = sum_j matrix[i][j] . sourceParts[j]").
-
-    An alternate representation for SymbolicMorphism itself, not a separate category: only used
-    for the SymbolicMorphism category, reached via SymbolicMorphism._block_morphism (which
-    redirects here instead of inheriting the generic Morphism implementation) and grid.py's
-    block_sum; every other category keeps using the generic injection/projection construction
-    unchanged. It's deliberately not a full drop-in replacement for SymbolicMorphism -
-    otimes()/dual() below are unimplemented because nothing in the pipeline ever needs them on an
-    already block-assembled morphism: tensor products and duals are always built from plain
-    SymbolicMorphism atoms/trees first (via SymbolicMorphism.otimes()/.dual(), exercised
-    throughout chaincomplex.py's ChainComplex.otimes()/dual() and homotopy.py), and only the
-    fully-assembled result is ever converted into a MatrixMorphism (via _block_morphism/
-    block_sum) - past that point, a MatrixMorphism is only ever combined with other MatrixMorphisms
-    via plus/minus/times/oplus.
+    Block form oplus(sourceParts) -> oplus(targetParts) of a SymbolicMorphism, as a sympy matrix with matrix[i, j] the
+    block sourceParts[j] -> targetParts[i]. Sympy's noncommutative arithmetic then simplifies sums and compositions,
+    which the generic iota_i . f . pi_j construction cannot. Only used for block assembled symbolic morphisms, which
+    are combined by plus, minus, times and oplus, so otimes and dual are not implemented.
     """
     verifiable = False
 
     def __init__(self, sourceParts: list[SymbolicObject], targetParts: list[SymbolicObject], matrix: sympy.Matrix):
+        """
+        PARAMETERS
+            sourceParts (list[SymbolicObject]): the summands of the source
+            targetParts (list[SymbolicObject]): the summands of the target
+            matrix (sympy.Matrix): the blocks, shape (len(targetParts), len(sourceParts))
+        """
         self.sourceParts = list(sourceParts)
         self.targetParts = list(targetParts)
         self.matrix = matrix
 
-    @property
-    def source(self) -> SymbolicObject:
-        return _fold_parts(self.sourceParts)
-
-    @property
-    def target(self) -> SymbolicObject:
-        return _fold_parts(self.targetParts)
-
     @classmethod
     def _block_morphism(cls, sourceBlocks: list[SymbolicObject], targetBlocks: list[SymbolicObject], entries: dict) -> MatrixMorphism:
         """
-        Builds oplus(sourceBlocks) -> oplus(targetBlocks) from a sparse {(i, j): SymbolicMorphism}
-        dict of block entries, block (i, j): sourceBlocks[j] -> targetBlocks[i] - the same
-        signature/convention as every other category's Morphism._block_morphism, overridden here
-        (rather than inherited) since the generic injections/projections construction would leave
-        every entry an unsimplified "iota_i . f . pi_j" compose chain for a purely formal category
-        (nothing collapses that back to just f), and since MatrixMorphism.zero()'s unspecified
-        side isn't a true dimension-0 identity for oplus (see oplusblock()'s docstring) so the
-        generic zero-padding trick would corrupt block shapes here too. Building the matrix
-        directly from the sparse entries sidesteps both problems at once.
+        The block morphism with the given entries, built directly as a matrix. This avoids the unsimplified chains of the
+        generic construction and the zero padding, which would add spurious blocks here (see oplusblock).
+
+        PARAMETERS
+            sourceBlocks (list[SymbolicObject]): the summands of the source
+            targetBlocks (list[SymbolicObject]): the summands of the target
+            entries (dict): {(i, j): SymbolicMorphism sourceBlocks[j] -> targetBlocks[i]}, missing entries are zero
+        RETURN
+            block (MatrixMorphism): the block morphism
         """
         matrix = sympy.zeros(len(targetBlocks), len(sourceBlocks))
         for (targetIndex, sourceIndex), component in entries.items():
-            matrix[targetIndex, sourceIndex] = _to_sympy(component)
+            matrix[targetIndex, sourceIndex] = cls._to_sympy(component)
         return cls(sourceBlocks, targetBlocks, matrix)
 
     @classmethod
     def diagonal(cls, pieces: list[SymbolicMorphism]) -> MatrixMorphism:
         """
-        Block-diagonal MatrixMorphism oplus(p.source for p in pieces) -> oplus(p.target for p in
-        pieces), matrix[i][i] = pieces[i], every off-diagonal entry zero - for block_sum() in
-        grid.py, whose per-row (projection, inclusion, homotopy) components only ever map a row to
-        that same row, never across rows.
+        The block diagonal morphism with matrix[i, i] = pieces[i], used by Grid.block_sum whose components map every
+        row to itself.
+
+        PARAMETERS
+            pieces (list[SymbolicMorphism]): the diagonal blocks
+        RETURN
+            diagonal (MatrixMorphism): oplus(p.source) -> oplus(p.target)
         """
         sourceParts = [p.source for p in pieces]
         targetParts = [p.target for p in pieces]
         matrix = sympy.zeros(len(pieces), len(pieces))
         for i, piece in enumerate(pieces):
-            matrix[i, i] = _to_sympy(piece)
+            matrix[i, i] = cls._to_sympy(piece)
         return cls(sourceParts, targetParts, matrix)
 
     @classmethod
     def identity(cls, sourcetarget: SymbolicObject) -> MatrixMorphism:
-        parts = _object_parts(sourcetarget)
+        """
+        PARAMETERS
+            sourcetarget (SymbolicObject): source and target, split into its oplus parts
+        RETURN
+            identity (MatrixMorphism): the identity matrix
+        """
+        parts = cls._object_parts(sourcetarget)
         return cls(parts, parts, sympy.eye(len(parts)))
 
     @classmethod
     def zero(cls, source: SymbolicObject = None, target: SymbolicObject = None) -> MatrixMorphism:
-        sourceParts = _object_parts(source) if source is not None else [SymbolicObject.zero()]
-        targetParts = _object_parts(target) if target is not None else [SymbolicObject.zero()]
+        """
+        PARAMETERS
+            source (SymbolicObject | None): the source, split into its oplus parts, the zero object if None
+            target (SymbolicObject | None): the target, split into its oplus parts, the zero object if None
+        RETURN
+            zero (MatrixMorphism): the zero matrix
+        """
+        sourceParts = cls._object_parts(source) if source is not None else [SymbolicObject.zero()]
+        targetParts = cls._object_parts(target) if target is not None else [SymbolicObject.zero()]
         return cls(sourceParts, targetParts, sympy.zeros(len(targetParts), len(sourceParts)))
 
     @classmethod
     def zero_blocks(cls, sourceParts: list[SymbolicObject], targetParts: list[SymbolicObject]) -> MatrixMorphism:
         """
-        Zero morphism oplus(sourceParts) -> oplus(targetParts) with the block shape given
-        explicitly, rather than reconstructed via _object_parts() from an already-folded object -
-        for callers (e.g. Grid.homotopy_section_from_grid's Ydifferentials) that need the result to
-        keep exactly the same per-row block shape as the _block_morphism-built MatrixMorphisms it
-        will later be combined with, which zero(source, target) can't guarantee once folding an
-        oplus with a genuinely zero summand has already collapsed that summand out of the object.
+        The zero morphism with explicitly given blocks, unlike zero, which loses blocks of zero summands that folding
+        already collapsed. Used e.g. by Grid.homotopy_section_from_grid to match _block_morphism results.
+
+        PARAMETERS
+            sourceParts (list[SymbolicObject]): the summands of the source
+            targetParts (list[SymbolicObject]): the summands of the target
+        RETURN
+            zero (MatrixMorphism): the zero matrix
         """
         return cls(sourceParts, targetParts, sympy.zeros(len(targetParts), len(sourceParts)))
 
     @property
+    def source(self) -> SymbolicObject:
+        """
+        RETURN
+            source (SymbolicObject): oplus of the source parts
+        """
+        return self._fold_parts(self.sourceParts)
+
+    @property
+    def target(self) -> SymbolicObject:
+        """
+        RETURN
+            target (SymbolicObject): oplus of the target parts
+        """
+        return self._fold_parts(self.targetParts)
+
+    @property
     def morphism(self):
+        """
+        RETURN
+            morphism (MatrixMorphism): self
+        """
         return self
 
     def _check_structure(self):
+        """
+        Nothing to check for a formal morphism.
+
+        RETURN
+            ok (bool): True
+        """
         return True
 
     def kind(self):
+        """
+        RETURN
+            kind (str): name of the class
+        """
         return type(self).__name__
 
-    def _shape_error(self, other: MatrixMorphism, op: str):
-        raise ValueError(
-            f"Cannot {op}: source/target block shapes do not match "
-            f"({_describe_object(self.source)} -> {_describe_object(self.target)} vs "
-            f"{_describe_object(other.source)} -> {_describe_object(other.target)})."
-        )
+    # conversion between symbolic objects/morphisms and blocks/matrix entries
+    @staticmethod
+    def _object_parts(obj: SymbolicObject) -> list:
+        """
+        The blocks of an object: the parts of an oplus node, otherwise the object itself.
 
+        PARAMETERS
+            obj (SymbolicObject): the object
+        RETURN
+            parts (list[SymbolicObject]): the blocks
+        """
+        if obj._op == "oplus":
+            return list(obj._parts)
+        return [obj]
+
+    @staticmethod
+    def _fold_parts(parts: list[SymbolicObject]) -> SymbolicObject:
+        """
+        The direct sum of the blocks.
+
+        PARAMETERS
+            parts (list[SymbolicObject]): the blocks, at least one
+        RETURN
+            sum (SymbolicObject): parts[0] (+) parts[1] (+) ...
+        """
+        total = parts[0]
+        for part in parts[1:]:
+            total = total.oplus(part)
+        return total
+
+    @staticmethod
+    def _to_sympy(m: SymbolicMorphism):
+        """
+        A matrix entry as sympy expression: atoms are noncommutative symbols, compositions products in the same order
+        (so matrix multiplication composes), sums sums, and otimes nodes TensorProducts (so tensor_product_simp can
+        combine them). oplus nodes are not allowed, since blocks are represented by the matrix.
+
+        PARAMETERS
+            m (SymbolicMorphism): a single block entry
+        RETURN
+            expr (sympy.Expr): the entry
+        """
+        if m._op == "atom":
+            return sympy.Symbol(m._name, commutative=False)
+        if m._op == "identity":
+            return sympy.Integer(1)
+        if m._op == "zero":
+            return sympy.Integer(0)
+        if m._op == "compose":
+            result = sympy.Integer(1)
+            for factor in m._parts:
+                result = result * MatrixMorphism._to_sympy(factor)
+            return result
+        if m._op == "sum":
+            return sum((MatrixMorphism._to_sympy(term) if sign == 1 else -MatrixMorphism._to_sympy(term)) for sign, term in m._parts)
+        if m._op == "otimes":
+            return TensorProduct(*(MatrixMorphism._to_sympy(part) for part in m._parts))
+        raise ValueError(f"Cannot convert a {m._op!r} SymbolicMorphism node to a matrix entry directly.")
+
+    # arithmetic
     def plus(self, other: Morphism) -> MatrixMorphism:
+        """
+        Sum of the matrices, where adding a SymbolicMorphism zero placeholder returns self.
+
+        PARAMETERS
+            other (Morphism): MatrixMorphism with the same blocks, or a zero SymbolicMorphism
+        RETURN
+            sum (MatrixMorphism): self + other
+        """
         if not isinstance(other, MatrixMorphism):
             # the only cross-type case this pipeline produces: a literal SymbolicMorphism.zero()
             # placeholder (e.g. Grid.homotopy_section_from_grid's Ydifferentials) added to a real
@@ -575,33 +744,34 @@ class MatrixMorphism(Morphism):
             raise TypeError(f"Cannot add a MatrixMorphism and a {type(other).__name__} directly.")
         if not self.source.compare(other.source) or not self.target.compare(other.target):
             self._shape_error(other, "add")
-        return MatrixMorphism(self.sourceParts, self.targetParts, _simplify_matrix(self.matrix + other.matrix))
+        return MatrixMorphism(self.sourceParts, self.targetParts, toolbox.simplify_tensor_matrix(self.matrix + other.matrix))
 
     def minus(self, other: Morphism) -> MatrixMorphism:
+        """
+        Difference of the matrices, where subtracting a SymbolicMorphism zero placeholder returns self.
+
+        PARAMETERS
+            other (Morphism): MatrixMorphism with the same blocks, or a zero SymbolicMorphism
+        RETURN
+            difference (MatrixMorphism): self - other
+        """
         if not isinstance(other, MatrixMorphism):
             if isinstance(other, SymbolicMorphism) and other.is_zero():
                 return self
             raise TypeError(f"Cannot subtract a {type(other).__name__} from a MatrixMorphism directly.")
         if not self.source.compare(other.source) or not self.target.compare(other.target):
             self._shape_error(other, "subtract")
-        return MatrixMorphism(self.sourceParts, self.targetParts, _simplify_matrix(self.matrix - other.matrix))
+        return MatrixMorphism(self.sourceParts, self.targetParts, toolbox.simplify_tensor_matrix(self.matrix - other.matrix))
 
     def times(self, other: Morphism) -> MatrixMorphism:
         """
-        Composition self . other : other.source -> self.target, computed as literal sympy Matrix
-        multiplication self.matrix * other.matrix.
+        Composition self . other as the matrix product self.matrix * other.matrix. This works since _to_sympy writes
+        compositions in the same order, so entry (i, j) is sum_k self[i, k] . other[k, j].
 
-        With the rows=target/cols=source convention, self.matrix is (|self.targetParts| x
-        |self.sourceParts|) and other.matrix is (|other.targetParts| x |other.sourceParts|);
-        composability requires other.target == self.source, i.e. other.targetParts and
-        self.sourceParts are the shared contracted dimension - which sits on self.matrix's column
-        axis and other.matrix's row axis, exactly the axes sympy's A*B contracts when A's column
-        count matches B's row count. Entry-wise this relies on _to_sympy encoding "compose" in the
-        same circle-notation order SymbolicMorphism itself uses: for entries f = self.matrix[i,k]
-        (shared[k] -> self.targetParts[i]) and g = other.matrix[k,j] (other.sourceParts[j] ->
-        shared[k]), the composite other.sourceParts[j] -> self.targetParts[i] is f . g (f after g)
-        - exactly f*g under that circle-notation encoding, which is what sympy's own
-        (self.matrix * other.matrix)[i, j] = sum_k self.matrix[i,k] * other.matrix[k,j] computes.
+        PARAMETERS
+            other (Morphism): MatrixMorphism whose target is the source of self
+        RETURN
+            composition (MatrixMorphism): self . other
         """
         if not isinstance(other, MatrixMorphism):
             raise TypeError(
@@ -611,9 +781,46 @@ class MatrixMorphism(Morphism):
         if not self.source.compare(other.target):
             raise ValueError("Source of self must match target of other for composition.")
         product = self.matrix * other.matrix
-        return MatrixMorphism(other.sourceParts, self.targetParts, _simplify_matrix(product))
+        return MatrixMorphism(other.sourceParts, self.targetParts, toolbox.simplify_tensor_matrix(product))
 
+    def _shape_error(self, other: MatrixMorphism, op: str):
+        """
+        Raises a ValueError describing the mismatching blocks of self and other.
+
+        PARAMETERS
+            other (MatrixMorphism): the other operand
+            op (str): the failed operation, e.g. "add"
+        """
+        raise ValueError(
+            f"Cannot {op}: source/target block shapes do not match "
+            f"({self._describe_object(self.source)} -> {self._describe_object(self.target)} vs "
+            f"{self._describe_object(other.source)} -> {self._describe_object(other.target)})."
+        )
+
+    @staticmethod
+    def _describe_object(obj: SymbolicObject) -> str:
+        """
+        Short plain text description of an object for error messages, since latexexport cannot be imported here.
+
+        PARAMETERS
+            obj (SymbolicObject): the object
+        RETURN
+            description (str): the name of an atom, or the operation and number of parts
+        """
+        if obj._op == "atom":
+            return obj._name
+        if obj._op in ("oplus", "otimes"):
+            return f"{obj._op}({len(obj._parts)} parts)"
+        return obj._op
+
+    # direct sums and tensor products
     def oplus(self, other: Morphism) -> MatrixMorphism:
+        """
+        PARAMETERS
+            other (Morphism): the second summand, a MatrixMorphism
+        RETURN
+            sum (MatrixMorphism): the block diagonal map self (+) other
+        """
         if not isinstance(other, MatrixMorphism):
             raise TypeError(f"Cannot oplus a MatrixMorphism and a {type(other).__name__} directly.")
         top = self.matrix.row_join(sympy.zeros(self.matrix.rows, other.matrix.cols))
@@ -622,26 +829,16 @@ class MatrixMorphism(Morphism):
             self.sourceParts + other.sourceParts, self.targetParts + other.targetParts, top.col_join(bottom)
         )
 
-    def otimes(self, other: Morphism) -> MatrixMorphism:
-        raise NotImplementedError("MatrixMorphism.otimes() is not implemented - not needed by the current pipeline.")
-
     @classmethod
     def oplusblock(cls, morphisms: list[list[MatrixMorphism]]) -> MatrixMorphism:
         """
-        Assembles oplus_i source_i -> oplus_j target_j from a dense matrix of morphisms, block
-        (j, i): source_i -> target_j (morphisms[j][i]). Every entry in column i must share the
-        same source, every entry in row j the same target. Built directly via sympy.Matrix
-        hstack/vstack on each entry's .matrix, rather than the generic Morphism.oplusblock/
-        _injections/_projections construction: that generic route pads with cls.zero(source=obj)/
-        cls.zero(target=obj) and folds via oplus assuming zero behaves as a true dimension-0
-        identity for oplus (true for VectorSpaceF2/LaurentRing) - but MatrixMorphism.zero()'s
-        unspecified side is a 1-part [SymbolicObject.zero()] placeholder, and .oplus() just
-        concatenates sourceParts/targetParts lists rather than absorbing it, so every padding zero
-        block would contribute a spurious extra row/column (the same wrinkle zero_blocks() already
-        works around elsewhere in this file). Assembling the matrix directly sidesteps that
-        entirely, and is exactly the reason MatrixMorphism exists in the first place (see class
-        docstring): every entry stays a genuine sympy expression, never an unsimplified
-        injection/projection compose chain.
+        The block morphism of a dense matrix of morphisms, morphisms[j][i]: source_i -> target_j, stacked directly. The
+        generic construction would pad with zero maps whose placeholder block adds a spurious row or column here.
+
+        PARAMETERS
+            morphisms (list[list[MatrixMorphism]]): the blocks, with the same source per column and target per row
+        RETURN
+            block (MatrixMorphism): (+)_i source_i -> (+)_j target_j
         """
         numTargets = len(morphisms)
         numSources = len(morphisms[0])
@@ -663,34 +860,61 @@ class MatrixMorphism(Morphism):
         matrix = sympy.Matrix.vstack(*rows)
         return cls(newSourceParts, newTargetParts, matrix)
 
+    def otimes(self, other: Morphism) -> MatrixMorphism:
+        """
+        Not implemented, tensor products are built from SymbolicMorphism before assembling blocks.
+        """
+        raise NotImplementedError("MatrixMorphism.otimes() is not implemented - not needed by the current pipeline.")
+
+    # comparison
     def compare(self, other: Morphism) -> bool:
+        """
+        Whether other has the same blocks and the difference of the matrices simplifies to zero.
+
+        PARAMETERS
+            other (Morphism): the map to compare with
+        RETURN
+            equal (bool): True if they agree
+        """
         if not isinstance(other, MatrixMorphism):
             return False
         if not self.source.compare(other.source) or not self.target.compare(other.target):
             return False
-        return _simplify_matrix(self.matrix - other.matrix).is_zero_matrix
+        return toolbox.simplify_tensor_matrix(self.matrix - other.matrix).is_zero_matrix
 
     def is_zero(self) -> bool:
+        """
+        RETURN
+            zero (bool): True if every entry is 0
+        """
         return all(entry == 0 for entry in self.matrix)
 
     def is_empty(self) -> bool:
+        """
+        RETURN
+            empty (bool): True if source or target is the zero object
+        """
         return self.source.is_zero() or self.target.is_zero()
 
+    # duality and substitution
     def dual(self) -> MatrixMorphism:
+        """
+        Not implemented, duals are built from SymbolicMorphism before assembling blocks.
+        """
         raise NotImplementedError("MatrixMorphism.dual() is not implemented - not needed by the current pipeline.")
 
     def replace(self, old: SymbolicMorphism, new: SymbolicMorphism) -> MatrixMorphism:
         """
-        Structural substitution mirroring SymbolicMorphism.replace: returns a copy of self with
-        every occurrence of `old` in each matrix entry replaced by `new`. Since a MatrixMorphism's
-        entries are already the sympy expressions _to_sympy() would build from a SymbolicMorphism
-        tree (not SymbolicMorphism trees themselves), the tree-walk substitution SymbolicMorphism.
-        replace() does by hand is instead delegated to sympy's own .subs(), matching old/new
-        converted through that same _to_sympy() so they line up with whatever subexpression shape
-        old already has inside an entry (a bare atom Symbol, a Mul from a compose chain, a
-        TensorProduct from an otimes, etc.) - then re-simplified the same way +/-/* results are.
+        A copy with old replaced by new in every entry, as SymbolicMorphism.replace. Both are converted with _to_sympy
+        and substituted with sympy's subs, then the entries are simplified again.
+
+        PARAMETERS
+            old (SymbolicMorphism): the subexpression to replace
+            new (SymbolicMorphism): its replacement
+        RETURN
+            replaced (MatrixMorphism): the substituted map
         """
-        oldExpr = _to_sympy(old)
-        newExpr = _to_sympy(new)
+        oldExpr = self._to_sympy(old)
+        newExpr = self._to_sympy(new)
         replaced = self.matrix.applyfunc(lambda entry: entry.subs(oldExpr, newExpr))
-        return MatrixMorphism(self.sourceParts, self.targetParts, _simplify_matrix(replaced))
+        return MatrixMorphism(self.sourceParts, self.targetParts, toolbox.simplify_tensor_matrix(replaced))

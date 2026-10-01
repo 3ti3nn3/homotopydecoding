@@ -1,87 +1,13 @@
-"""
-Building pgfplots (.tex) figures from the fit data of simulation.py, for plots with full LaTeX control
-(colours, fonts, sizes) instead of sinter's own matplotlib plots.
-"""
 import os
 import re
 import csv
 import math
+import pandas as pd
 
 from .simulation import format
 
 
-def write_mark_csv(mark: float, mark_error: float | None, path: str):
-    """
-    Writes a single value with its optional uncertainty (e.g. a fitted threshold, see write_pgf_inset_plot's
-    mark/mark_error) to a small csv file with the columns mark, mark_error, so it travels alongside the curve
-    data on disk instead of only living in memory. Read back with read_mark_csv.
-    """
-    with open(path, "w", newline="") as file:
-        writer = csv.writer(file)
-        writer.writerow(["mark", "mark_error"])
-        writer.writerow([mark, "" if mark_error is None else mark_error])
-
-    return path
-
-
-def read_mark_csv(path: str):
-    """
-    Reads a csv file written by write_mark_csv (or the mark of write_scan_csv/write_collapse_csv) back.
-
-    RETURNS
-        mark (float), mark_error (float | None)
-    """
-    with open(path, newline="") as file:
-        reader = csv.DictReader(file)
-        if reader.fieldnames != ["mark", "mark_error"]:
-            raise ValueError(f"{path} is not a write_mark_csv file, header is {reader.fieldnames}")
-        row = next(reader)
-
-    return float(row["mark"]), (float(row["mark_error"]) if row["mark_error"] else None)
-
-
-def _write_optional_mark(mark: float | None, mark_error: float | None, path_prefix: str):
-    """ write_mark_csv to "{path_prefix}_mark.csv" if mark is given, None otherwise. """
-    if mark is None:
-        if mark_error is not None:
-            raise ValueError("mark_error needs mark")
-        return None
-
-    return write_mark_csv(mark, mark_error, f"{path_prefix}_mark.csv")
-
-
-def write_scan_csv(data: dict, path_prefix: str, mark: float | None = None, mark_error: float | None = None):
-    """
-    Writes the curves of scan_data to csv files, one file per curve, with the columns p, pf, err_minus,
-    err_plus (e.g. for \\addplot table[x=p, y=pf, y error minus=err_minus, y error plus=err_plus]).
-
-    PARAMETERS
-        data (dict): output of scan_data
-        path_prefix (str): the files are named {path_prefix}_d{d}.csv or {path_prefix}_{method}_d{d}.csv, the
-            mark file (if any) {path_prefix}_mark.csv
-        mark (float | None): value to persist alongside the curves, e.g. a fitted threshold to later mark with
-            write_pgf_inset_plot/write_pgf_double_inset_plot, see write_mark_csv
-        mark_error (float | None): its uncertainty, only allowed together with mark
-    RETURNS
-        result (dict): {"curves": paths (list[str], the curve files, as before), "mark": path of the mark file,
-            or None if mark is None}
-    """
-    paths = []
-    for key, curve in data.items():
-        suffix = f"d{key}" if not isinstance(key, tuple) else f"{key[0]}_d{key[1]}"
-        path = f"{path_prefix}_{suffix}.csv"
-        with open(path, "w", newline="") as file:
-            writer = csv.writer(file)
-            writer.writerow(["p", "pf", "err_minus", "err_plus"])
-            writer.writerows(zip(curve["x"], curve["y"], curve["yerr_minus"], curve["yerr_plus"]))
-        paths.append(path)
-
-    return {"curves": paths, "mark": _write_optional_mark(mark, mark_error, path_prefix)}
-
-
-# sizes of the pgfplots figures: axis width/height, font of the axis, the axis labels, the tick labels and the legend,
-# tick length, marker size, and the width (relative to the axis), font, marker size and offset from the corner
-# of the inset
+# sizes of the single pgfplots figures: axis, fonts, ticks, markers, legend and the miniature (inset) in the corner
 PGF_SIZES = {
     "full": {  # full text width of an A4 page
         "width": r"\textwidth", "height": r"0.6\textwidth",
@@ -103,11 +29,8 @@ PGF_SIZES = {
     },
 }
 
-# sizes of the figures with two panels (write_pgf_collapse_plot): the sizes of PGF_SIZES for fonts and markers,
-# and the layout, total width (of both panels together, a pgfplots groupplot aligns their frames to the same
-# size for us) and the height of one panel, and the font of the label of the fit. "side": next to each other
-# over the text width, "stacked": under each other in one column. Like PGF_DOUBLE_PANELS, a size can override
-# any PGF_SIZES key of its base, e.g. the miniature of write_pgf_inset_collapse_plot in the narrow side panels
+# sizes of the two-panel collapse figures (write_pgf_collapse_plot): a PGF_SIZES base, the layout ("side" or
+# "stacked"), the total width, the height of one panel and the font of the fit label; other keys override the base
 PGF_PANELS = {
     "full": {
         "base": "column", "layout": "side", "width": r"\textwidth", "height": r"0.5\textwidth", "label_font": r"\scriptsize",
@@ -117,10 +40,8 @@ PGF_PANELS = {
     "presentation": {"base": "presentation", "layout": "side", "width": r"\textwidth", "height": r"0.45\textwidth", "label_font": r"\footnotesize"},
 }
 
-# sizes of the figures with two inset-plot panels (write_pgf_double_inset_plot): the size of PGF_SIZES for fonts,
-# markers and the inset, and the layout, width and height of one panel. Same "side"/"stacked" convention as
-# PGF_PANELS, but each panel needs more height, since it holds a miniature of its own
-# a panel can override any PGF_SIZES key of its base, e.g. because it is narrower than a normal single plot
+# sizes of the two-panel inset figures (write_pgf_double_inset_plot): a PGF_SIZES base, the layout, and the width
+# and height of one panel; other keys override the base
 PGF_DOUBLE_PANELS = {
     "full": {"base": "column", "layout": "side", "width": r"0.49\textwidth", "height": r"0.62\textwidth"},
     "column": {"base": "column", "layout": "stacked", "width": r"\columnwidth", "height": r"0.85\columnwidth"},
@@ -130,8 +51,7 @@ PGF_DOUBLE_PANELS = {
     },
 }
 
-# corners of the collapsed plot for its boxed label of the fit (write_pgf_collapse_plot): the node anchor and
-# its position in rel axis cs, slightly inside the frame
+# corners of the collapsed plot for the boxed fit label: node anchor -> position in rel axis cs
 PGF_LABEL_POS = {
     "south east": "0.97,0.04",
     "south west": "0.03,0.04",
@@ -139,16 +59,173 @@ PGF_LABEL_POS = {
     "north west": "0.03,0.96",
 }
 
-# colour blind safe palette (Okabe-Ito) and markers, cycled through the curves
-PGF_COLORS = ["0072B2", "D55E00", "009E73", "CC79A7", "E69F00", "56B4E9", "F0E442", "000000"]
+# curve colours and markers: the first four match the thesis colours (dzero/done/dtwo/dthree in general/setup.tex),
+# the rest are colour blind safe (Okabe-Ito)
+PGF_COLORS = ["0B3D91", "F2811D", "E6007E", "8E24AA", "009E73", "56B4E9", "F0E442", "000000"]
 PGF_MARKS = ["*", "square*", "triangle*", "diamond*", "pentagon*", "star", "otimes*", "oplus*"]
+
+
+# reading the experiment summaries
+def summary_data(path: str, min_failures: int, min_distance: int, max_distances: int):
+    """
+    Reads an experiment summary csv file, sums the runs per distance and probability, and filters them.
+
+    PARAMETERS
+        path (str): the summary csv file
+        min_failures (int): only keep points with more failures than this
+        min_distance (int): only keep distances larger than this
+        max_distances (int): only keep distances smaller than this
+    RETURN
+        probabilities (list[float]), distances (list[int]), failures (list[int]), total_runs (list[int])
+    """
+    df = pd.read_csv(path).drop(columns=["runs", "loops"])
+    df = df.groupby(["distance", "probability"], as_index=False)[["totalRuns", "invalids", "failures"]].sum()
+    df = df[df["failures"] > min_failures]
+    df = df[(df["distance"] > min_distance) & (df["distance"] < max_distances)]
+    return df["probability"].to_list(), df["distance"].to_list(), df["failures"].to_list(), df["totalRuns"].to_list()
+
+
+# csv files of a single marked value (e.g. a fitted threshold)
+def write_mark_csv(mark: float, mark_error: float | None, path: str):
+    """
+    Writes a value with its optional uncertainty to a csv file with the columns mark, mark_error.
+
+    PARAMETERS
+        mark (float): the value, e.g. a fitted threshold
+        mark_error (float | None): its uncertainty
+        path (str): the csv file to write
+    RETURN
+        path (str): the written csv file
+    """
+    with open(path, "w", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(["mark", "mark_error"])
+        writer.writerow([mark, "" if mark_error is None else mark_error])
+
+    return path
+
+
+def read_mark_csv(path: str):
+    """
+    Reads a csv file written by write_mark_csv back.
+
+    PARAMETERS
+        path (str): the csv file to read
+    RETURN
+        mark (float), mark_error (float | None)
+    """
+    with open(path, newline="") as file:
+        reader = csv.DictReader(file)
+        if reader.fieldnames != ["mark", "mark_error"]:
+            raise ValueError(f"{path} is not a write_mark_csv file, header is {reader.fieldnames}")
+        row = next(reader)
+
+    return float(row["mark"]), (float(row["mark_error"]) if row["mark_error"] else None)
+
+
+def _write_optional_mark(mark: float | None, mark_error: float | None, path_prefix: str):
+    """
+    Writes the mark to {path_prefix}_mark.csv if it is given.
+
+    PARAMETERS
+        mark (float | None): the value, None for no file
+        mark_error (float | None): its uncertainty, only allowed together with mark
+        path_prefix (str): prefix of the csv file
+    RETURN
+        path (str | None): the written csv file, None if mark is None
+    """
+    if mark is None:
+        if mark_error is not None:
+            raise ValueError("mark_error needs mark")
+        return None
+
+    return write_mark_csv(mark, mark_error, f"{path_prefix}_mark.csv")
+
+
+# csv files of the curves, read by the pgfplots figures below
+def write_scan_csv(data: dict, path_prefix: str, mark: float | None = None, mark_error: float | None = None):
+    """
+    Writes the curves of scan_data to csv files, one per curve, with the columns p, pf, err_minus, err_plus.
+
+    PARAMETERS
+        data (dict): output of scan_data
+        path_prefix (str): the files are named {path_prefix}_d{d}.csv or {path_prefix}_{method}_d{d}.csv
+        mark (float | None): value to store in {path_prefix}_mark.csv, e.g. a fitted threshold
+        mark_error (float | None): its uncertainty, only allowed together with mark
+    RETURN
+        result (dict): {"curves": list of the curve files, "mark": the mark file or None}
+    """
+    paths = []
+    for key, curve in data.items():
+        suffix = f"d{key}" if not isinstance(key, tuple) else f"{key[0]}_d{key[1]}"
+        path = f"{path_prefix}_{suffix}.csv"
+        with open(path, "w", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(["p", "pf", "err_minus", "err_plus"])
+            writer.writerows(zip(curve["x"], curve["y"], curve["yerr_minus"], curve["yerr_plus"]))
+        paths.append(path)
+
+    return {"curves": paths, "mark": _write_optional_mark(mark, mark_error, path_prefix)}
+
+
+def write_collapse_csv(collapse: dict, path_prefix: str, mark: float | None = None, mark_error: float | None = None):
+    """
+    Writes the collapsed plot of threshold_plot_detail to csv files, one per distance (x, pf) and one for the fit (x, y).
+
+    PARAMETERS
+        collapse (dict): data["collapse"] of threshold_plot_detail
+        path_prefix (str): the files are named {path_prefix}_d{d}.csv and {path_prefix}_fit.csv
+        mark (float | None): value to store in {path_prefix}_mark.csv, e.g. a fitted threshold
+        mark_error (float | None): its uncertainty, only allowed together with mark
+    RETURN
+        collapse (dict): {"curves": {legend label: csv path}, "fit": csv path, "params": {name: (value, error)},
+            "mark": the mark file or None}, as needed by write_pgf_collapse_plot
+    """
+    curves = {}
+    for d, curve in collapse["curves"].items():
+        path = f"{path_prefix}_d{d}.csv"
+        with open(path, "w", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(["x", "pf"])
+            writer.writerows(zip(curve["x"], curve["y"]))
+        curves[rf"$d = {d}$"] = path
+
+    fit_path = f"{path_prefix}_fit.csv"
+    with open(fit_path, "w", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(["x", "y"])
+        writer.writerows(zip(collapse["fit"]["x"], collapse["fit"]["y"]))
+
+    return {
+        "curves": curves, "fit": fit_path, "params": collapse["params"],
+        "mark": _write_optional_mark(mark, mark_error, path_prefix),
+    }
+
+
+# reading the inputs of the pgfplots figures back
+def _pgf_size(size: str):
+    """
+    Looks up a size of PGF_SIZES.
+
+    PARAMETERS
+        size (str): key of PGF_SIZES
+    RETURN
+        cfg (dict): the sizes of the figure
+    """
+    if size not in PGF_SIZES:
+        raise ValueError(f"unknown size {size!r}, choose one of {list(PGF_SIZES)}")
+
+    return PGF_SIZES[size]
 
 
 def _pgf_curves(curves: dict[str, str] | list[str]):
     """
-    A dict {legend label: csv path}, given either as such, as a list of csv paths of the form ..._d{d}.csv
-    (sorted by d and labelled "$d = {d}$"), or as the dict returned by write_scan_csv ({"curves": ..., "mark":
-    ...}), whose "curves" entry is unwrapped the same way. See _pgf_mark_of for reading back its embedded mark.
+    Normalizes the curves to a dict {legend label: csv path}, labelling bare ..._d{d}.csv paths "$d = {d}$".
+
+    PARAMETERS
+        curves (dict[str, str] | list[str] | dict): {label: path}, a list of paths, or the output of write_scan_csv
+    RETURN
+        curves (dict[str, str]): {legend label: csv path}, sorted by d if labelled here
     """
     if isinstance(curves, dict) and "curves" in curves and "mark" in curves:
         curves = curves["curves"]
@@ -168,8 +245,12 @@ def _pgf_curves(curves: dict[str, str] | list[str]):
 
 def _pgf_mark_of(spec):
     """
-    (mark, mark_error) embedded in spec's "mark" entry by write_scan_csv/write_collapse_csv, read back with
-    read_mark_csv, or (None, None) if spec isn't such a dict or carries no mark.
+    Reads the mark stored by write_scan_csv/write_collapse_csv in the "mark" entry of spec.
+
+    PARAMETERS
+        spec: output of write_scan_csv/write_collapse_csv, or anything else
+    RETURN
+        mark (float | None), mark_error (float | None): both None if spec carries no mark
     """
     if isinstance(spec, dict) and spec.get("mark"):
         return read_mark_csv(spec["mark"])
@@ -179,8 +260,13 @@ def _pgf_mark_of(spec):
 
 def _pgf_read(curves: dict[str, str]):
     """
-    Checks that the csv files are written by write_scan_csv and returns the values of the x-axis and the
-    lower and upper ends of the error bars of all curves.
+    Reads the csv files written by write_scan_csv, checking their header.
+
+    PARAMETERS
+        curves (dict[str, str]): {legend label: csv path}
+    RETURN
+        xs (list[float]): the probabilities of all points
+        ys (list[float]): the lower and upper ends of the error bars of all points
     """
     xs, ys = [], []
     for path in curves.values():
@@ -196,10 +282,32 @@ def _pgf_read(curves: dict[str, str]):
     return xs, ys
 
 
+def _pgf_read_pairs(path: str, columns: list[str]):
+    """
+    Reads a two-column csv file written by write_collapse_csv, checking its header.
+
+    PARAMETERS
+        path (str): the csv file
+        columns (list[str]): the expected header, e.g. ["x", "pf"]
+    RETURN
+        pairs (list[tuple[float, float]]): the rows
+    """
+    with open(path, newline="") as file:
+        reader = csv.DictReader(file)
+        if reader.fieldnames != columns:
+            raise ValueError(f"{path} is not a write_collapse_csv file, header is {reader.fieldnames}")
+        return [(float(row[columns[0]]), float(row[columns[1]])) for row in reader]
+
+
+# building blocks of a pgfplots axis: ticks, the axis options, the curves and the dashed mark
 def _pgf_precision(values: list[float]):
     """
-    Number of digits of the tick labels of a linear axis, as many as the range of the values needs, such that
-    neighbouring ticks are not rounded to the same label (0.105 and 0.11).
+    Number of digits of the tick labels of a linear axis, enough that neighbouring ticks get different labels.
+
+    PARAMETERS
+        values (list[float]): the data along the axis
+    RETURN
+        precision (int): at least 2
     """
     values = [v for v in values if not math.isnan(v)]
     width = max(values) - min(values) if values else 0
@@ -208,7 +316,15 @@ def _pgf_precision(values: list[float]):
 
 
 def _pgf_linear_ticks(xs: list[float], ys: list[float]):
-    """ Tick labels of a linear axis without a common factor 10^-2 (0.05 instead of 5), with enough digits. """
+    """
+    Tick label options of a linear axis, fixed point without a common factor 10^-n and with enough digits.
+
+    PARAMETERS
+        xs (list[float]): the data along the x-axis
+        ys (list[float]): the data along the y-axis
+    RETURN
+        lines (list[str]): the axis options
+    """
     return [
         r"    scaled ticks=false,",
         rf"    x tick label style={{/pgf/number format/fixed, /pgf/number format/precision={_pgf_precision(xs)}}},",
@@ -216,40 +332,14 @@ def _pgf_linear_ticks(xs: list[float], ys: list[float]):
     ]
 
 
-def _pgf_index(labels, known: dict[str, int] | None = None):
-    """ Index (i.e. colour and marker) of every label. Known labels keep theirs, new ones get the next free one. """
-    index = dict(known or {})
-    for label in labels:
-        if label not in index:
-            index[label] = max(index.values(), default=-1) + 1
-
-    return index
-
-
-def _pgf_plots(curves: dict[str, str], index: dict[str, int], mark_size: str, line: bool, legend: bool):
-    """ The \\addplot of every curve: markers with error bars and optionally a line, in the colour of its index. """
-    lines = []
-    for label, path in curves.items():
-        color = f"scanColor{index[label] % len(PGF_COLORS)}"
-        mark = PGF_MARKS[index[label] % len(PGF_MARKS)]
-        lines += [
-            rf"\addplot+[color={color}, {'solid' if line else 'only marks'}, mark={mark}, mark size={mark_size},",
-            rf"    mark options={{solid, fill={color}}},",
-            r"    error bars/.cd, y dir=both, y explicit]",
-            rf"    table[x=p, y=pf, y error minus=err_minus, y error plus=err_plus, col sep=comma] {{{path}}};",
-        ]
-        if legend:
-            lines.append(rf"\addlegendentry{{{label}}}")
-
-    return lines
-
-
 def _pgf_log_ticks(ys: list[float]):
     """
-    "ytick distance=10" if the y data spans an actual power of ten (so every decade gets a labelled tick, not
-    only every second one), otherwise nothing. A small-scale range (e.g. failure rates all within one decade,
-    as in a detail scan near the threshold) can then contain no power of ten at all, and forcing the distance
-    would leave the axis with no y ticks whatsoever - pgfplots' own automatic ticks handle that case instead.
+    A labelled tick at every decade of a logarithmic y-axis, unless the data lies within one decade (then pgfplots' own).
+
+    PARAMETERS
+        ys (list[float]): the data along the y-axis
+    RETURN
+        lines (list[str]): the axis options, possibly empty
     """
     positive = [y for y in ys if not math.isnan(y) and y > 0]
     if len(positive) < 2 or math.floor(math.log10(min(positive))) == math.floor(math.log10(max(positive))):
@@ -260,8 +350,20 @@ def _pgf_log_ticks(ys: list[float]):
 
 def _pgf_main_axis(cfg: dict, xlabel: str, ylabel: str, log: bool, xs: list[float], ys: list[float], name: str | None = None, legend_pos: str = "north west", legend_style: list[str] | None = None):
     """
-    The opening lines of the axis of the figure, with the legend at the top left (or legend_pos), or the lines
-    legend_style instead of the default ones if given.
+    The opening lines of an axis of width #1, with labels, ticks, grid and legend.
+
+    PARAMETERS
+        cfg (dict): the sizes, see PGF_SIZES
+        xlabel (str): label of the x-axis
+        ylabel (str): label of the y-axis
+        log (bool): logarithmic axes if True, linear if False
+        xs (list[float]): the data along the x-axis
+        ys (list[float]): the data along the y-axis
+        name (str | None): tikz name of the axis, None for none
+        legend_pos (str): pgfplots legend pos
+        legend_style (list[str] | None): legend option lines replacing the default ones, None for the default
+    RETURN
+        lines (list[str]): "\\begin{axis}[" up to its closing "]"
     """
     if log:
         axis_scale = [
@@ -294,28 +396,88 @@ def _pgf_main_axis(cfg: dict, xlabel: str, ylabel: str, log: bool, xs: list[floa
 
 def _pgf_as_group(axis_lines: list[str]):
     """
-    _pgf_main_axis's opening lines, for use as a subplot of a groupplot: "\\begin{axis}[" becomes
-    "\\nextgroupplot[", and (unlike a standalone axis) no "\\end{axis}" follows - the next "\\nextgroupplot" (or
-    the enclosing "\\end{groupplot}") closes it implicitly.
+    Turns the opening lines of _pgf_main_axis into those of a groupplot subplot, which needs no "\\end{axis}".
+
+    PARAMETERS
+        axis_lines (list[str]): output of _pgf_main_axis
+    RETURN
+        lines (list[str]): "\\nextgroupplot[" up to its closing "]"
     """
     return [r"\nextgroupplot[", *axis_lines[1:]]
 
 
+def _pgf_index(labels, known: dict[str, int] | None = None):
+    """
+    Assigns every label an index (i.e. colour and marker); known labels keep theirs, new ones get the next free one.
+
+    PARAMETERS
+        labels: the legend labels
+        known (dict[str, int] | None): indices already assigned, e.g. in the main plot
+    RETURN
+        index (dict[str, int]): {label: index}
+    """
+    index = dict(known or {})
+    for label in labels:
+        if label not in index:
+            index[label] = max(index.values(), default=-1) + 1
+
+    return index
+
+
+def _pgf_plots(curves: dict[str, str], index: dict[str, int], mark_size: str, line: bool, legend: bool):
+    """
+    The \\addplot of every curve, markers with error bars and optionally a line, in the colour of its index.
+
+    PARAMETERS
+        curves (dict[str, str]): {legend label: csv path}
+        index (dict[str, int]): output of _pgf_index
+        mark_size (str): size of the markers
+        line (bool): connect the points by a line if True, only markers if False
+        legend (bool): add a legend entry per curve
+    RETURN
+        lines (list[str]): the \\addplot commands
+    """
+    lines = []
+    for label, path in curves.items():
+        color = f"scanColor{index[label] % len(PGF_COLORS)}"
+        mark = PGF_MARKS[index[label] % len(PGF_MARKS)]
+        lines += [
+            rf"\addplot+[color={color}, {'solid' if line else 'only marks'}, mark={mark}, mark size={mark_size},",
+            rf"    mark options={{solid, fill={color}}},",
+            r"    error bars/.cd, y dir=both, y explicit]",
+            rf"    table[x=p, y=pf, y error minus=err_minus, y error plus=err_plus, col sep=comma] {{{path}}};",
+        ]
+        if legend:
+            lines.append(rf"\addlegendentry{{{label}}}")
+
+    return lines
+
+
 def _pgf_mark(x: float, error: float | None = None, y: float = 1):
     """
-    A dashed vertical line over the full height of the axis at x, and a shaded band of half width error around
-    it. y is only there to make the coordinate valid, it is replaced by the height. It has to lie within the
-    axis' own plotted range: 1 is safe for a logarithmic axis (p_l <= 1), but a linear axis (e.g. the inset)
-    can have a y range far from 1, and pgfplots would then extrapolate the transform of axis cs past TeX's
-    dimension limit before the "|-" below discards it.
+    A dashed vertical line over the full height of the axis at x, with a shaded band of half width error around it.
+
+    PARAMETERS
+        x (float): position of the line
+        error (float | None): half width of the band, None or 0 for no band
+        y (float): any y within the plotted range of the axis, only to make the coordinate valid (pgfplots overflows
+            for a y far outside the range)
+    RETURN
+        lines (list[str]): the \\fill and \\draw commands
     """
     if error is not None and error < 0:
         raise ValueError(f"mark_error={error} is negative")
 
     def top(v):
+        """
+        The point at x = v on the top edge of the axis.
+        """
         return rf"({{axis cs:{v:.12f},{y!r}}}|-{{rel axis cs:0,1}})"
 
     def bottom(v):
+        """
+        The point at x = v on the bottom edge of the axis.
+        """
         return rf"({{axis cs:{v:.12f},{y!r}}}|-{{rel axis cs:0,0}})"
 
     lines = []
@@ -326,15 +488,15 @@ def _pgf_mark(x: float, error: float | None = None, y: float = 1):
     return lines
 
 
+# wrapping a picture into the tex file: colours, table search path and width fitting
 def _pgf_header(out_path: str):
     """
-    The comment on the requirements, the definition of the colours, and out_path's own folder (by convention
-    plots/<name>, matching every plot.py so far) on the pgfplots table search path, so that the \\addplot
-    table{...} calls below (which reference their csv files by bare filename) find them regardless of whether
-    the generated file ends up \\input from within its own folder (e.g. its own document.tex) or, two directories
-    deep, from a subfile of the thesis/presentation (e.g. \\input{../plots/<name>/figure.tex}) - the two depths
-    at which this project's LaTeX documents currently \\input a plot. Without this, a document that has never
-    seen this particular plot's folder before fails with "Could not read table file ... in 'search path=.'".
+    The requirements comment, the colours, and plots/<folder> and ../plots/<folder> on the table search path.
+
+    PARAMETERS
+        out_path (str): the tex file to write, its folder is where the csv files are looked up
+    RETURN
+        lines (list[str]): the header lines
     """
     folder = os.path.basename(os.path.dirname(os.path.abspath(out_path)))
     return [
@@ -346,13 +508,14 @@ def _pgf_header(out_path: str):
 
 def _pgf_group(picture: list[str], width: str, n: int = 1):
     """
-    The picture (which takes as #1 the width shared by the n subplots side by side that use it, e.g. via
-    width=#1 on each \\nextgroupplot of a groupplot with n columns) sized such that the n subplots together
-    are exactly width wide. pgfplots' width only sizes the axis box(es), the labels come on top and roughly the
-    same regardless of #1. The picture is therefore typeset once with #1 = width/n (a good first guess, since
-    n subplots that size would come out about width wide if there were no labels) to measure the excess, and
-    then again with #1 corrected by (width - measured) / n, such that the n subplots together are exactly
-    width wide. n=1 (a single plot, or a groupplot stacked in one column) needs no division.
+    Typesets the picture twice, measuring and correcting #1 so that its n subplots side by side are exactly width wide.
+
+    PARAMETERS
+        picture (list[str]): the body of the tikzpicture, using #1 as the width of one subplot
+        width (str): the total width, e.g. \\textwidth
+        n (int): number of subplots side by side
+    RETURN
+        lines (list[str]): the tex lines
     """
     twice = f"2{width}" if width.startswith("\\") else f"({width})*2"
     if n == 1:
@@ -378,40 +541,34 @@ def _pgf_group(picture: list[str], width: str, n: int = 1):
 
 
 def _pgf_wrap(picture: list[str], cfg: dict, out_path: str):
-    """ The colours and the picture with the width of the size. """
+    """
+    The header and the picture fitted to the width of the size.
+
+    PARAMETERS
+        picture (list[str]): the body of the tikzpicture
+        cfg (dict): the sizes, see PGF_SIZES
+        out_path (str): the tex file to write
+    RETURN
+        lines (list[str]): the whole tex file
+    """
     return [*_pgf_header(out_path), *_pgf_group(picture, cfg["width"]), ""]
 
 
-def _pgf_size(size: str):
-    if size not in PGF_SIZES:
-        raise ValueError(f"unknown size {size!r}, choose one of {list(PGF_SIZES)}")
-
-    return PGF_SIZES[size]
-
-
+# single plot
 def write_pgf_plot(curves: dict[str, str] | list[str], out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", log: bool = True, line: bool = True):
     """
-    Writes a pgfplots figure (error bars, one colour per curve, legend) of csv files written by
-    write_scan_csv. The axes are logarithmic (scan plot) or linear (detail plot, zoomed in around the
-    threshold). The tex file is meant to be \\input into a document, which needs
-        \\usepackage{pgfplots}
-        \\pgfplotsset{compat=1.17}
-    in its preamble. The csv files are referenced by the paths given, i.e. they have to be valid relative
-    to the document that includes the figure.
+    Writes a pgfplots figure of csv files from write_scan_csv, with error bars, one colour per curve and a legend.
+    The document needs \\usepackage{pgfplots} and \\pgfplotsset{compat=1.17}.
 
     PARAMETERS
-        curves (dict[str, str] | list[str]): either {legend label: csv path} or a list of csv paths of the
-            form ..._d{d}.csv (as written by write_scan_csv without methods), which are sorted by d and
-            labelled "$d = {d}$"
+        curves (dict[str, str] | list[str]): {legend label: csv path} or a list of csv paths ..._d{d}.csv
         out_path (str): the tex file to write
-        size (str): key of PGF_SIZES, "full" for the text width of an A4 page (\\textwidth), "column" for
-            the width of a column of a two column paper (\\columnwidth), "presentation" for the text width of
-            a slide (\\textwidth) with larger labels, ticks and legend
+        size (str): key of PGF_SIZES ("full", "column" or "presentation")
         xlabel (str): label of the x-axis
         ylabel (str): label of the y-axis
-        log (bool): logarithmic axes if True, linear axes if False
+        log (bool): logarithmic axes (scan plot) if True, linear (detail plot) if False
         line (bool): connect the points of a curve by a line if True, only markers if False
-    RETURNS
+    RETURN
         out_path (str): the written tex file
     """
     cfg = _pgf_size(size)
@@ -431,19 +588,20 @@ def write_pgf_plot(curves: dict[str, str] | list[str], out_path: str, size: str 
     return out_path
 
 
+# scan plot with the detail plot as a miniature, alone or as two panels
 def _pgf_params_legend(cfg: dict, params: dict | None, mark: float | None, name: str):
     """
-    The fit parameters {"pT": (value, error), "nu": (value, error)} (as returned by e.g. fit_curves, popt[-2] and
-    popt[-1] with their errors) as the top of the legend of the axis name, the threshold with the dashed line of
-    the mark if there is one. Either key may be absent. The parameters are wider than the entries of the
-    distances, so instead of one wide legend (which would cover the data) they are a framed box of their own at
-    the top left, with the legend of the distances as a second box right below it.
+    A framed box of the fit parameters at the top left of the axis, with the legend of the distances right below it.
 
-    RETURNS
-        legend_style (list[str] | None): the legend lines of the axis options, None (the default legend) if
-            params is None
-        axis_lines (list[str]): the box of the parameters, inside the axis (before its legend is placed)
-        after_lines (list[str]): the dashed line in front of the threshold, after the axis
+    PARAMETERS
+        cfg (dict): the sizes, see PGF_SIZES
+        params (dict | None): {"pT": (value, error), "nu": (value, error)}, either key optional, None for no box
+        mark (float | None): if given, p_t gets the dashed line of the mark in front of it
+        name (str): tikz name of the axis
+    RETURN
+        legend_style (list[str] | None): the legend options of the axis, None for the default legend
+        axis_lines (list[str]): the box, inside the axis
+        after_lines (list[str]): the dashed line in front of p_t, after the axis
     """
     if params is None:
         return None, [], []
@@ -479,44 +637,20 @@ def _pgf_params_legend(cfg: dict, params: dict | None, mark: float | None, name:
     return legend_style, axis_lines, after_lines
 
 
-def _pgf_inset_picture(cfg: dict, curves: dict[str, str], inset: dict[str, str], xlabel: str, ylabel: str, line: bool, mark: float | None, mark_error: float | None, name: str = "main", params: dict | None = None):
-    """
-    The axis of a scan plot (logarithmic, name=name, so a second such picture in the same tikzpicture does not
-    clash) with the axis of its detail plot (linear) as a miniature in its bottom right corner, i.e. the body of
-    write_pgf_inset_plot without the colours and the width fitting, so it can also be used as one of the two
-    panels of write_pgf_double_inset_plot.
-    """
-    xs, ys = _pgf_read(curves)
-    index = _pgf_index(curves)
-
-    main_mark_lines = []
-    if mark is not None:
-        if not min(xs) <= mark <= max(xs):
-            raise ValueError(f"mark={mark} is outside the range [{min(xs)}, {max(xs)}] of the plot")
-        # the anchor y has to lie within each axis' own plotted range (see _pgf_mark), which differs between
-        # the logarithmic main axis and the linear inset, so the two axes need their own mark lines
-        main_mark_lines = _pgf_mark(mark, mark_error, y=max(ys))
-    elif mark_error is not None:
-        raise ValueError("mark_error needs mark")
-
-    legend_style, legend_lines, after_legend_lines = _pgf_params_legend(cfg, params, mark, name)
-
-    return [
-        *_pgf_main_axis(cfg, xlabel, ylabel, True, xs, ys, name=name, legend_style=legend_style),
-        *legend_lines,
-        *_pgf_plots(curves, index, cfg["mark_size"], line, legend=True),
-        *main_mark_lines,
-        r"\end{axis}",
-        *after_legend_lines,
-        *_pgf_inset_axis(cfg, inset, index, line, mark, mark_error, f"{name}.south east"),
-    ]
-
-
 def _pgf_inset_axis(cfg: dict, inset: dict[str, str], index: dict[str, int], line: bool, mark: float | None, mark_error: float | None, at: str):
     """
-    The axis of a detail plot (linear, no labels, no legend) as a miniature with its bottom right corner at the
-    node anchor at (e.g. the south east of the scan plot it belongs to), the colours of the distances continuing
-    index (those of the scan plot).
+    The axis of a detail plot (linear, no labels, no legend) as a miniature with its bottom right corner at the anchor at.
+
+    PARAMETERS
+        cfg (dict): the sizes, see PGF_SIZES
+        inset (dict[str, str]): {legend label: csv path} of the miniature
+        index (dict[str, int]): colour indices of the main plot, continued by the miniature
+        line (bool): connect the points by a line if True, only markers if False
+        mark (float | None): probability to mark by a dashed line, None for none
+        mark_error (float | None): half width of the shaded band around the mark
+        at (str): tikz anchor of the bottom right corner, e.g. "main.south east"
+    RETURN
+        lines (list[str]): "\\begin{axis}[" up to "\\end{axis}"
     """
     inset_xs, inset_ys = _pgf_read(inset)
     inset_index = _pgf_index(inset, index)
@@ -551,34 +685,69 @@ def _pgf_inset_axis(cfg: dict, inset: dict[str, str], index: dict[str, int], lin
     ]
 
 
-def write_pgf_inset_plot(curves: dict[str, str] | list[str], inset: dict[str, str] | list[str], out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", line: bool = True, mark: float | None = None, mark_error: float | None = None, params: dict | None = None):
+def _pgf_inset_picture(cfg: dict, curves: dict[str, str], inset: dict[str, str], xlabel: str, ylabel: str, line: bool, mark: float | None, mark_error: float | None, name: str = "main", params: dict | None = None):
     """
-    Writes a pgfplots figure of the scan plot (logarithmic axes, as write_pgf_plot) with the detail plot
-    (linear axes, as write_pgf_plot with log=False) as a miniature in its bottom right corner. The miniature
-    has no axis labels and no legend, the colour of a distance is the same in both plots. See write_pgf_plot for
-    the requirements of the document and the csv files.
+    The body of an inset plot: a logarithmic scan plot with its detail plot as a miniature in the bottom right corner.
 
     PARAMETERS
-        curves (dict[str, str] | list[str]): the csv files of the plot, {legend label: csv path} or a list of
-            csv paths of the form ..._d{d}.csv
-        inset (dict[str, str] | list[str]): the csv files of the miniature, same format. These can be the
-            files of curves or, e.g., the data zoomed in around the threshold
+        cfg (dict): the sizes, see PGF_SIZES
+        curves (dict[str, str]): {legend label: csv path} of the scan plot
+        inset (dict[str, str]): {legend label: csv path} of the miniature
+        xlabel (str): label of the x-axis
+        ylabel (str): label of the y-axis
+        line (bool): connect the points by a line if True, only markers if False
+        mark (float | None): probability to mark by a dashed line in both, None for none
+        mark_error (float | None): half width of the shaded band around the mark
+        name (str): tikz name of the scan axis, distinct per panel
+        params (dict | None): fit parameters for the box above the legend, see _pgf_params_legend
+    RETURN
+        lines (list[str]): the body of the tikzpicture
+    """
+    xs, ys = _pgf_read(curves)
+    index = _pgf_index(curves)
+
+    main_mark_lines = []
+    if mark is not None:
+        if not min(xs) <= mark <= max(xs):
+            raise ValueError(f"mark={mark} is outside the range [{min(xs)}, {max(xs)}] of the plot")
+        # the anchor y has to lie within each axis' own plotted range (see _pgf_mark), which differs between
+        # the logarithmic main axis and the linear inset, so the two axes need their own mark lines
+        main_mark_lines = _pgf_mark(mark, mark_error, y=max(ys))
+    elif mark_error is not None:
+        raise ValueError("mark_error needs mark")
+
+    legend_style, legend_lines, after_legend_lines = _pgf_params_legend(cfg, params, mark, name)
+
+    return [
+        *_pgf_main_axis(cfg, xlabel, ylabel, True, xs, ys, name=name, legend_style=legend_style),
+        *legend_lines,
+        *_pgf_plots(curves, index, cfg["mark_size"], line, legend=True),
+        *main_mark_lines,
+        r"\end{axis}",
+        *after_legend_lines,
+        *_pgf_inset_axis(cfg, inset, index, line, mark, mark_error, f"{name}.south east"),
+    ]
+
+
+def write_pgf_inset_plot(curves: dict[str, str] | list[str], inset: dict[str, str] | list[str], out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", line: bool = True, mark: float | None = None, mark_error: float | None = None, params: dict | None = None):
+    """
+    Writes a pgfplots figure of the scan plot (logarithmic) with the detail plot (linear) as a miniature in its
+    bottom right corner. The colour of a distance is the same in both, the document needs as write_pgf_plot.
+
+    PARAMETERS
+        curves (dict[str, str] | list[str]): csv files of the scan plot, as write_pgf_plot
+        inset (dict[str, str] | list[str]): csv files of the miniature, same format
         out_path (str): the tex file to write
         size (str): key of PGF_SIZES
         xlabel (str): label of the x-axis
         ylabel (str): label of the y-axis
         line (bool): connect the points of a curve by a line if True, only markers if False
-        mark (float | None): probability to mark by a dashed vertical line in the plot and in the miniature,
-            e.g. the threshold. Has to lie within the data of both. If None and mark_error is also None, the
-            mark embedded in curves or (failing that) inset by write_scan_csv/write_collapse_csv is used
-            instead, if there is one.
-        mark_error (float | None): uncertainty of mark, drawn as a shaded vertical band from mark - mark_error
-            to mark + mark_error around the line (e.g. the threshold with its fit error, see
-            threshold_plot_detail)
-        params (dict | None): fit parameters {"pT": (value, error), "nu": (value, error)} shown as the first
-            top left of the plot, in a box above the legend of the distances (see _pgf_params_legend), the
-            threshold with the dashed line of mark. None for no such entries
-    RETURNS
+        mark (float | None): probability to mark by a dashed line in both, e.g. the threshold; if it and mark_error
+            are None, the mark stored in curves or inset by write_scan_csv/write_collapse_csv is used
+        mark_error (float | None): half width of the shaded band around the mark
+        params (dict | None): fit parameters {"pT": (value, error), "nu": (value, error)} in a box above the
+            legend, None for none
+    RETURN
         out_path (str): the written tex file
     """
     cfg = _pgf_size(size)
@@ -600,25 +769,17 @@ def write_pgf_inset_plot(curves: dict[str, str] | list[str], inset: dict[str, st
 
 def write_pgf_double_inset_plot(panels: list[dict], out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", line: bool = True):
     """
-    Writes a pgfplots figure with two panels, each an inset plot as write_pgf_inset_plot (a scan plot with its
-    detail plot as a miniature in its bottom right corner).
+    Writes a pgfplots figure with two panels, each an inset plot as write_pgf_inset_plot.
 
     PARAMETERS
-        panels (list[dict]): exactly two dicts, one per panel, each with the keys
-            "curves" (dict[str, str] | list[str]): the csv files of the panel's plot, as write_pgf_inset_plot
-            "inset" (dict[str, str] | list[str]): the csv files of the panel's miniature, as write_pgf_inset_plot
-            "mark" (float | None): optional, as write_pgf_inset_plot. If absent, the mark embedded in "curves"
-                or (failing that) "inset" by write_scan_csv/write_collapse_csv is used instead, if there is one.
-            "mark_error" (float | None): optional, as write_pgf_inset_plot
-            "params" (dict | None): optional, as write_pgf_inset_plot
+        panels (list[dict]): exactly two dicts with the keys "curves" and "inset" and optionally "mark",
+            "mark_error" and "params", each as the argument of the same name of write_pgf_inset_plot
         out_path (str): the tex file to write
-        size (str): key of PGF_DOUBLE_PANELS: "full" puts the panels next to each other over the text width of
-            an A4 page, "column" under each other in the width of a column of a two column paper, "presentation"
-            next to each other on a slide
+        size (str): key of PGF_DOUBLE_PANELS ("full" and "presentation" side by side, "column" stacked)
         xlabel (str): label of the x-axis of both panels
         ylabel (str): label of the y-axis of both panels
         line (bool): connect the points of a curve by a line if True, only markers if False
-    RETURNS
+    RETURN
         out_path (str): the written tex file
     """
     if len(panels) != 2:
@@ -630,6 +791,9 @@ def write_pgf_double_inset_plot(panels: list[dict], out_path: str, size: str = "
     cfg = {**PGF_SIZES[panel_cfg["base"]], **overrides}
 
     def panel_mark(panel):
+        """
+        The mark of a panel, given or stored in its curves or inset files, see write_pgf_inset_plot.
+        """
         mark, mark_error = panel.get("mark"), panel.get("mark_error")
         if mark is None and mark_error is None:
             mark, mark_error = _pgf_mark_of(panel["curves"])
@@ -658,87 +822,29 @@ def write_pgf_double_inset_plot(panels: list[dict], out_path: str, size: str = "
     return out_path
 
 
-def write_collapse_csv(collapse: dict, path_prefix: str, mark: float | None = None, mark_error: float | None = None):
-    """
-    Writes the collapsed plot of threshold_plot_detail to csv files: one file per distance with the columns
-    x, pf (the points) and one with the columns x, y (the fitted curve).
-
-    PARAMETERS
-        collapse (dict): data["collapse"] of threshold_plot_detail
-        path_prefix (str): the files are named {path_prefix}_d{d}.csv and {path_prefix}_fit.csv, the mark file
-            (if any) {path_prefix}_mark.csv
-        mark (float | None): value to persist alongside the curves, e.g. a fitted threshold, see write_mark_csv
-        mark_error (float | None): its uncertainty, only allowed together with mark
-    RETURNS
-        collapse (dict): {"curves": {legend label: csv path}, "fit": csv path, "params": {name: (value, error)},
-            "mark": path of the mark file, or None if mark is None} as needed by write_pgf_collapse_plot
-    """
-    curves = {}
-    for d, curve in collapse["curves"].items():
-        path = f"{path_prefix}_d{d}.csv"
-        with open(path, "w", newline="") as file:
-            writer = csv.writer(file)
-            writer.writerow(["x", "pf"])
-            writer.writerows(zip(curve["x"], curve["y"]))
-        curves[rf"$d = {d}$"] = path
-
-    fit_path = f"{path_prefix}_fit.csv"
-    with open(fit_path, "w", newline="") as file:
-        writer = csv.writer(file)
-        writer.writerow(["x", "y"])
-        writer.writerows(zip(collapse["fit"]["x"], collapse["fit"]["y"]))
-
-    return {
-        "curves": curves, "fit": fit_path, "params": collapse["params"],
-        "mark": _write_optional_mark(mark, mark_error, path_prefix),
-    }
-
-
-def _pgf_read_pairs(path: str, columns: list[str]):
-    with open(path, newline="") as file:
-        reader = csv.DictReader(file)
-        if reader.fieldnames != columns:
-            raise ValueError(f"{path} is not a write_collapse_csv file, header is {reader.fieldnames}")
-        return [(float(row[columns[0]]), float(row[columns[1]])) for row in reader]
-
-
+# data plot next to the collapsed plot of the threshold fit
 def write_pgf_collapse_plot(curves: dict[str, str] | list[str], collapse: dict, out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", collapse_xlabel: str = r"$(p - p_t)\,d^{1/\nu}$", line: bool = True, log: bool = False, mark: float | None = None, mark_error: float | None = None, inset: dict[str, str] | list[str] | None = None, label_pos: str = "south east", xticks: list[float] | None = None):
     """
-    Writes a pgfplots figure with two panels: the left/top one is curves (linear axes by default, as the
-    "Landscape plot" of threshold_plot_detail; the data curves is built from is by nature the same zoomed-in,
-    narrow-range data used for the threshold fit, not a full multi-decade scan, so linear axes suit it best) and
-    the right/bottom one is the collapsed plot of threshold_plot_detail (the failure rate of all distances over
-    (p - p_t) d^(1/nu), which lie on the fitted curve). The points of a distance have the same colour in both
-    panels. The collapsed plot only shows the fit and its parameters, as a boxed label at the bottom right. See
-    write_pgf_plot for the requirements of the document and the csv files.
+    Writes a pgfplots figure with two panels, the data near the threshold and the collapsed plot with the fit and
+    its parameters. The document additionally needs \\usepgfplotslibrary{groupplots}.
 
     PARAMETERS
-        curves (dict[str, str] | list[str]): the csv files of the left/top plot, {legend label: csv path} or a
-            list of csv paths of the form ..._d{d}.csv
-        collapse (dict): the csv files of the collapsed plot, as returned by write_collapse_csv
+        curves (dict[str, str] | list[str]): csv files of the left/top plot, as write_pgf_plot
+        collapse (dict): csv files of the collapsed plot, as returned by write_collapse_csv
         out_path (str): the tex file to write
-        size (str): key of PGF_PANELS: "full" puts the panels next to each other over the text width of an A4
-            page, "column" under each other in the width of a column of a two column paper, "presentation"
-            next to each other on a slide
+        size (str): key of PGF_PANELS ("full" and "presentation" side by side, "column" stacked)
         xlabel (str): label of the x-axis of the left/top plot
         ylabel (str): label of the y-axis of both plots
         collapse_xlabel (str): label of the x-axis of the collapsed plot
-        line (bool): connect the points of a curve of the left/top plot by a line if True, only markers if False
-        log (bool): logarithmic axes for the left/top plot if True, linear (the default) if False; use True for
-            a genuine multi-decade scan instead of the usual near-threshold data
-        mark (float | None): probability to mark by a dashed vertical line in the left/top panel, e.g. the
-            threshold (the collapsed panel needs no mark, since collapsing already centers it at x=0). If None
-            and mark_error is also None, the mark embedded in curves or (failing that) collapse by
-            write_scan_csv/write_collapse_csv is used instead, if there is one.
-        mark_error (float | None): uncertainty of mark, drawn as a shaded band, see write_pgf_inset_plot
-        inset (dict[str, str] | list[str] | None): the csv files of a miniature (linear axes) in the bottom right
-            corner of the left/top plot, as write_pgf_inset_plot, None for no miniature. See
-            write_pgf_inset_collapse_plot
-        label_pos (str): corner of the collapsed plot for the boxed label of the fit, a key of PGF_LABEL_POS
-            ("south east", the default, "north west", ...), e.g. to move it out of the way of the data
-        xticks (list[float] | None): positions of the x ticks of the left/top plot, None for pgfplots' automatic
-            ones (which depend on the width of the document, and can get crowded in a wide one)
-    RETURNS
+        line (bool): connect the points of the left/top plot by a line if True, only markers if False
+        log (bool): logarithmic axes for the left/top plot if True, linear if False
+        mark (float | None): probability to mark by a dashed line in the left/top plot; if it and mark_error
+            are None, the mark stored in curves, inset or collapse is used
+        mark_error (float | None): half width of the shaded band around the mark
+        inset (dict[str, str] | list[str] | None): csv files of a miniature in the left/top plot, None for none
+        label_pos (str): corner of the collapsed plot for the fit label, key of PGF_LABEL_POS
+        xticks (list[float] | None): x ticks of the left/top plot, None for pgfplots' automatic ones
+    RETURN
         out_path (str): the written tex file
     """
     if label_pos not in PGF_LABEL_POS:
@@ -835,29 +941,27 @@ def write_pgf_collapse_plot(curves: dict[str, str] | list[str], collapse: dict, 
     return out_path
 
 
-def write_pgf_inset_collapse_plot(curves: dict[str, str] | list[str], inset: dict[str, str] | list[str], collapse: dict, out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", collapse_xlabel: str = r"$(p - p_t)\,d^{1/\nu}$", line: bool = True, mark: float | None = None, mark_error: float | None = None):
+def write_pgf_inset_collapse_plot(curves: dict[str, str] | list[str], inset: dict[str, str] | list[str], collapse: dict, out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", collapse_xlabel: str = r"$(p - p_t)\,d^{1/\nu}$", line: bool = True, mark: float | None = None, mark_error: float | None = None, label_pos: str = "south east", xticks: list[float] | None = None):
     """
-    Writes a pgfplots figure with two panels: the left/top one is the scan plot (logarithmic axes) with the
-    detail plot (linear axes) as a miniature in its bottom right corner, as write_pgf_inset_plot, and the
-    right/bottom one is the collapsed plot, as write_pgf_collapse_plot. The document needs
-    \\usepgfplotslibrary{groupplots}, see write_pgf_collapse_plot.
+    Writes write_pgf_collapse_plot with a logarithmic scan plot and the detail plot as its miniature in the left/top panel.
 
     PARAMETERS
-        curves (dict[str, str] | list[str]): the csv files of the scan plot, as write_pgf_inset_plot
-        inset (dict[str, str] | list[str]): the csv files of the miniature, as write_pgf_inset_plot
-        collapse (dict): the csv files of the collapsed plot, as returned by write_collapse_csv
+        curves (dict[str, str] | list[str]): csv files of the scan plot, as write_pgf_inset_plot
+        inset (dict[str, str] | list[str]): csv files of the miniature, as write_pgf_inset_plot
+        collapse (dict): csv files of the collapsed plot, as returned by write_collapse_csv
         out_path (str): the tex file to write
-        size (str): key of PGF_PANELS, see write_pgf_collapse_plot
+        size (str): key of PGF_PANELS
         xlabel (str): label of the x-axis of the scan plot
         ylabel (str): label of the y-axis of both plots
         collapse_xlabel (str): label of the x-axis of the collapsed plot
         line (bool): connect the points of a curve by a line if True, only markers if False
-        mark (float | None): probability to mark by a dashed vertical line in the scan plot and in the
-            miniature, e.g. the threshold. Has to lie within the data of both. If None and mark_error is also
-            None, the mark embedded in curves, inset or collapse is used instead, if there is one.
-        mark_error (float | None): uncertainty of mark, drawn as a shaded band, see write_pgf_inset_plot
-    RETURNS
+        mark (float | None): probability to mark by a dashed line in the scan plot and the miniature; if it and
+            mark_error are None, the mark stored in curves, inset or collapse is used
+        mark_error (float | None): half width of the shaded band around the mark
+        label_pos (str): corner of the collapsed plot for the fit label, key of PGF_LABEL_POS
+        xticks (list[float] | None): x ticks of the scan plot, None for pgfplots' automatic ones
+    RETURN
         out_path (str): the written tex file
     """
     return write_pgf_collapse_plot(curves, collapse, out_path, size=size, xlabel=xlabel, ylabel=ylabel, collapse_xlabel=collapse_xlabel,
-                                   line=line, log=True, mark=mark, mark_error=mark_error, inset=inset)
+                                   line=line, log=True, mark=mark, mark_error=mark_error, inset=inset, label_pos=label_pos, xticks=xticks)

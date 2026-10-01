@@ -3,20 +3,18 @@ import numpy as np
 import sympy
 from ldpc import mod2
 from scipy.sparse import csr_matrix
+from sympy.physics.quantum import TensorProduct
+from sympy.physics.quantum.tensorproduct import tensor_product_simp
 
+# tokens of a polynomial string in x, y, used by _parse_monomial_terms
 _MONOMIAL_TOKEN_RE = re.compile(r"\*\*|\^|\d+|[A-Za-z]|[+\-*/(){}]")
 
 
+# linear algebra over F2 with numpy and scipy matrices
 def matmul_mod2(a, b):
 	"""
-	Matrix product (a @ b) % 2, computed via float64 rather than numpy's default integer dtype.
-	NumPy dispatches float32/float64 matmul to BLAS but falls back to a slow generic loop for
-	integer dtypes, so on the large dense matrices produced by chain complex/homotopy tensor
-	products this is an order of magnitude faster. float64 (not uint8) is used for the
-	accumulation itself: entries of a, b are 0/1, but a dot-product sum can run up to the shared
-	dimension (hundreds for these matrices), which overflows uint8/int8 silently - float64 stays
-	exact up to 2^53, far beyond that. Only the final, already-mod-2-reduced result is cast down
-	to uint8, since at that point every entry really is 0 or 1.
+	Matrix product (a @ b) % 2, computed in float64 since numpy only uses BLAS for float dtypes. float64 is exact up to
+	2^53, so the dot products of 0/1 entries cannot overflow, unlike uint8.
 
 	PARAMETERS
 		a (np.ndarray): left operand
@@ -30,12 +28,12 @@ def matmul_mod2(a, b):
 
 def mod2_sparse(mat):
 	"""
-	Reduces a sparse matrix's entries mod 2, dropping the resulting explicit zeros.
+	Reduces the entries of a sparse matrix mod 2 and drops the resulting explicit zeros.
 
 	PARAMETERS
 		mat (scipy.sparse matrix): matrix to reduce
 	RETURN
-		reduced (scipy.sparse matrix): mat mod 2, in canonical (zero-free) csr form
+		reduced (csr_matrix): mat mod 2 without explicit zeros
 	"""
 	mat = mat.tocsr().copy()
 	mat.data %= 2
@@ -45,24 +43,15 @@ def mod2_sparse(mat):
 
 def mod2_solve_particular(D, B):
 	"""
-	Particular solution X to D @ X = B (mod 2), assuming B's columns lie in D's column span.
-
-	ldpc.mod2 has no generic Dx=b solver for the rank-deficient/non-square case (only inverse(),
-	which needs full column rank), so this is assembled from mod2.pivot_rows + mod2.inverse, the
-	same idiom already used by algorithms.py's MatrixInversion: mod2.pivot_rows(D.T) picks an
-	independent set of D's columns (pivot_rows returns row indices of whatever it's given, and
-	row_basis's own pcm[pivot_rows(pcm), :] confirms that), giving a full-column-rank
-	D_S = D[:, columns] that mod2.inverse can left-invert (L @ D_S == I). Then
-	X[columns, :] = L @ B satisfies D_S @ X[columns,:] == B whenever B = D_S @ y for some y,
-	since L @ B = L @ D_S @ y = y.
+	A particular solution X of D @ X = B (mod 2), from the left inverse of a maximal set of independent columns of D
+	(mod2.pivot_rows + mod2.inverse, since ldpc has no general solver). Raises a ValueError if B is not in the column
+	span of D.
 
 	PARAMETERS
 		D (scipy.sparse matrix): (m, n) coefficient matrix
 		B (scipy.sparse matrix): (m, k) right-hand side
 	RETURN
-		X (scipy.sparse matrix): (n, k) particular solution
-	RAISES
-		ValueError: if D @ X != B, i.e. B is not in the column span of D and no solution exists
+		X (csr_matrix): (n, k) particular solution
 	"""
 	D = mod2_sparse(csr_matrix(D, dtype=int))
 	B = mod2_sparse(csr_matrix(B, dtype=int))
@@ -76,14 +65,47 @@ def mod2_solve_particular(D, B):
 	return X
 
 
+def block_matrix(blocks, shape, dtype=np.uint8):
+	"""
+	Assembles a matrix from a nested list of blocks like np.block, but returns a zero matrix directly if shape has a
+	zero dimension, which np.block rejects.
+
+	PARAMETERS
+		blocks (list[list[np.ndarray]]): nested list of matrix blocks
+		shape (tuple[int, int]): shape (rows, cols) of the assembled matrix
+		dtype: dtype of the zero matrix if shape has a zero dimension
+	RETURN
+		result (np.ndarray): the assembled matrix
+	"""
+	if shape[0] == 0 or shape[1] == 0:
+		return np.zeros(shape, dtype=dtype)
+	return np.block(blocks)
+
+
+def bitmask(indices):
+	"""
+	Packs bit indices into a single int, bit i is set iff i is in indices.
+
+	PARAMETERS
+		indices (iterable[int]): the set bits
+	RETURN
+		mask (int): the packed bits
+	"""
+	mask = 0
+	for i in indices:
+		mask |= 1 << int(i)
+	return mask
+
+
+# sympy expressions and matrices: reduction mod 2, Kronecker products and tensor product simplification
 def mod2_sympy_expr(expr):
 	"""
-	Reduces a sympy expression's integer coefficients mod 2, term by term.
+	Reduces the rational coefficients of a sympy expression mod 2, term by term.
 
 	PARAMETERS
 		expr (sympy.Expr): expression to reduce
 	RETURN
-		reduced (sympy.Expr): expr with every term's coefficient taken mod 2
+		reduced (sympy.Expr): expr with every coefficient taken mod 2
 	"""
 	result = sympy.Integer(0)
 	for term in sympy.Add.make_args(sympy.expand(expr)):
@@ -99,19 +121,19 @@ def mod2_sympy_expr(expr):
 
 def mod2_sympy_matrix(mat):
 	"""
-	Reduces every entry of a sympy matrix mod 2 (see mod2_sympy_expr).
+	Reduces every entry of a sympy matrix mod 2, see mod2_sympy_expr.
 
 	PARAMETERS
 		mat (sympy.Matrix): matrix to reduce
 	RETURN
-		reduced (sympy.Matrix): mat with every entry's coefficients taken mod 2
+		reduced (sympy.Matrix): mat with every coefficient taken mod 2
 	"""
 	return mat.applyfunc(mod2_sympy_expr)
 
 
 def kron_sympy_matrix(A, B):
 	"""
-	Kronecker product of two sympy matrices; sympy.Matrix has no built-in kron.
+	Kronecker product of two sympy matrices, which sympy.Matrix does not provide.
 
 	PARAMETERS
 		A (sympy.Matrix): left operand
@@ -125,14 +147,79 @@ def kron_sympy_matrix(A, B):
 	return sympy.Matrix.vstack(*rows)
 
 
+def simplify_tensor_entry(expr):
+	"""
+	Canonical form of a matrix entry of a MatrixMorphism: expanded, and every product of TensorProducts collapsed by
+	tensor_product_simp, e.g. (f (x) g) * (f' (x) g') -> (f . f') (x) (g . g'). Terms that are no such product are
+	left untouched.
+
+	PARAMETERS
+		expr (sympy.Expr): the entry
+	RETURN
+		simplified (sympy.Expr): the canonical form
+	"""
+	expanded = sympy.expand(expr)
+	terms = expanded.args if isinstance(expanded, sympy.Add) else (expanded,)
+	simplified = []
+	for term in terms:
+		if term.has(TensorProduct) and isinstance(term, sympy.Mul):
+			try:
+				term = tensor_product_simp(term)
+			except TypeError:
+				pass
+		simplified.append(term)
+	return sympy.Add(*simplified)
+
+
+def simplify_tensor_matrix(matrix: sympy.Matrix) -> sympy.Matrix:
+	"""
+	Applies simplify_tensor_entry to every entry of a matrix.
+
+	PARAMETERS
+		matrix (sympy.Matrix): the matrix
+	RETURN
+		simplified (sympy.Matrix): the matrix with canonical entries
+	"""
+	return matrix.applyfunc(simplify_tensor_entry)
+
+
+# matrices of the Laurent ring F2[x]/(x^n - 1): shifts, folds and polynomials evaluated as matrices
+def shift_matrix(n):
+	"""
+	Cyclic shift matrix on F2^n, i.e. multiplication by x in F2[x]/(x^n - 1): shift[j, k] = 1 iff j == (k + 1) mod n.
+
+	PARAMETERS
+		n (int): lattice size
+	RETURN
+		shift (np.ndarray): shape (n, n)
+	"""
+	return np.roll(np.eye(n, dtype=np.uint8), 1, axis=0)
+
+
+def fold_matrix(n, m):
+	"""
+	Matrix of the surjection F2[x]/(x^n - 1) -> F2[x]/(x^m - 1) for m | n, folding index k onto k mod m. It
+	intertwines the shifts: shift_matrix(m) @ fold_matrix(n, m) == fold_matrix(n, m) @ shift_matrix(n).
+
+	PARAMETERS
+		n (int): source lattice size
+		m (int): target lattice size, must divide n
+	RETURN
+		fold (np.ndarray): shape (m, n)
+	"""
+	if n % m != 0:
+		raise ValueError(f"m={m} must divide n={n}.")
+	cols = np.arange(n)
+	fold = np.zeros((m, n), dtype=np.uint8)
+	fold[cols % m, cols] = 1
+	return fold
+
+
 def _parse_monomial_terms(expr):
 	"""
-	Parses a sum of monomials in x, y (e.g. "x^2+xy^3", "1+x+y+2*x*y^2", "x^-1+y^{-2}") into a
-	list of (sign, coefficient, xExponent, yExponent) tuples, one per term. Within a term, x/y
-	factors may repeat and carry an optional (possibly negative) exponent via ^ or **, written
-	either bare (x^-1) or brace-wrapped (x^{-1}); a bare numeric factor is treated as the term's
-	coefficient. + and - separate terms. Parentheses are not supported: monomials are assumed to
-	already be given fully expanded, as is standard for these polynomials.
+	Parses an expanded sum of monomials in x, y (e.g. "x^2+xy^3", "1+2*x*y^2", "x^-1+y^{-2}") into one tuple per term.
+	Exponents follow ^ or **, optionally negative or in braces, a bare number is the coefficient, and parentheses are
+	not supported.
 
 	PARAMETERS
 		expr (str): polynomial expression in x, y
@@ -145,11 +232,21 @@ def _parse_monomial_terms(expr):
 	sign, coefficient, xExp, yExp, active = 1, 1, 0, 0, False
 
 	def flush():
+		"""
+		Appends the current term to terms if it has any factor.
+		"""
 		if active:
 			terms.append((sign, coefficient, xExp, yExp))
 
 	def parse_exponent(i):
-		"""Parses the exponent right after tokens[i] ('^' or '**'), returns (value, nextIndex)."""
+		"""
+		Parses the exponent right after tokens[i] ('^' or '**').
+
+		PARAMETERS
+			i (int): index of the '^' or '**' token
+		RETURN
+			value (int), nextIndex (int): the exponent and the index of the token after it
+		"""
 		i += 1
 		braced = tokens[i] == "{"
 		if braced:
@@ -198,83 +295,18 @@ def _parse_monomial_terms(expr):
 	return terms
 
 
-def shift_matrix(n):
-	"""
-	Cyclic shift matrix on F_2^n representing multiplication by x in R = F_2[x]/(x^n - 1):
-	shift[j, k] = 1 iff j == (k + 1) mod n.
-
-	PARAMETERS
-		n (int): lattice size
-	RETURN
-		shift (np.ndarray): shape (n, n)
-	"""
-	return np.roll(np.eye(n, dtype=np.uint8), 1, axis=0)
-
-
-def fold_matrix(n, m):
-	"""
-	Quotient/covering matrix folding F_2^n onto F_2^m by index mod m, representing the natural
-	surjection R = F_2[x]/(x^n - 1) -> F_2[x]/(x^m - 1) (valid since m | n implies x^m - 1
-	divides x^n - 1): fold[j, k] = 1 iff j == k mod m. Intertwines the two rings' shift
-	matrices: shift_matrix(m) @ fold_matrix(n, m) == fold_matrix(n, m) @ shift_matrix(n).
-
-	PARAMETERS
-		n (int): source lattice size
-		m (int): target lattice size, must divide n
-	RETURN
-		fold (np.ndarray): shape (m, n)
-	"""
-	if n % m != 0:
-		raise ValueError(f"m={m} must divide n={n}.")
-	cols = np.arange(n)
-	fold = np.zeros((m, n), dtype=np.uint8)
-	fold[cols % m, cols] = 1
-	return fold
-
-
-def block_matrix(blocks, shape, dtype=np.uint8):
-	"""
-	Assembles a matrix from a 2D nested list of blocks, like np.block, but also handles the
-	degenerate cases np.block itself rejects (raises "List at arrays[...] cannot be empty"):
-	whenever the assembled matrix would have zero rows or zero columns, there's nothing to
-	assemble regardless of the block structure (even a well-formed grid of blocks that each
-	individually have zero rows/columns trips np.block up), so it's built directly instead.
-	Since the caller always knows the final shape up front, checking that directly - rather
-	than inspecting the block list's own structure - covers every degenerate case uniformly.
-
-	PARAMETERS
-		blocks (list[list[np.ndarray]]): nested list of matrix blocks
-		shape (tuple[int, int]): the assembled matrix's shape (rows, cols), known by the caller
-		dtype: dtype to use when shape has a zero dimension (blocks is ignored in that case)
-	RETURN
-		result (np.ndarray)
-	"""
-	if shape[0] == 0 or shape[1] == 0:
-		return np.zeros(shape, dtype=dtype)
-	return np.block(blocks)
-
-
 def monomial_expr_to_matrix_expr(expr, sX, sY):
 	"""
-	Evaluates a sum of monomials in x and y as a matrix expression. x and y act on different
-	tensor factors (sX has shape (lx, lx), sY has shape (ly, ly)), so within a single monomial,
-	combining an x-power with a y-power is a Kronecker/tensor product, not a matrix product;
-	repeated powers of the *same* variable (x^a * x^b, etc.) stay ordinary matrix powers within
-	that variable's own space, since x^a * x^b = x^(a+b) is composition on the x-space alone.
-
-	e.g. "x^2+xy^3" evaluates to kron(sX@sX, sY^0) + kron(sX, sY@sY@sY). Negative exponents
-	(e.g. "x^-1") are reduced mod the ring's period before being applied, since x^-1 == x^(lx-1)
-	in R = F_2[x]/(x^lx - 1) (lx = sX.shape[0]); this avoids ever computing a matrix inverse. An
-	empty string is the zero polynomial and evaluates to the zero matrix.
+	Evaluates a polynomial string in x, y as a matrix, with x -> sX and y -> sY acting on different tensor factors,
+	e.g. "x^2+xy^3" -> kron(sX@sX, id) + kron(sX, sY@sY@sY). Negative exponents are reduced mod the size of the matrix
+	(x^-1 == x^(lx-1)), and an empty string gives the zero matrix.
 
 	PARAMETERS
-		expr (str): polynomial expression in x, y using +, -, *, ^/**, with optional numeric
-			coefficients and negative exponents; parentheses are not supported (monomials are
-			assumed already expanded); an empty string means the zero polynomial
+		expr (str): expanded polynomial in x, y, see _parse_monomial_terms
 		sX (np.ndarray): matrix substituted for x
 		sY (np.ndarray): matrix substituted for y
 	RETURN
-		result (np.ndarray): the evaluated matrix expression
+		result (np.ndarray): the evaluated matrix
 	"""
 	result = None
 	for sign, coefficient, xExp, yExp in _parse_monomial_terms(expr):
@@ -289,18 +321,16 @@ def monomial_expr_to_matrix_expr(expr, sX, sY):
 
 def _sympy_monomial_to_matrix(term, variables, shiftMatrices):
 	"""
-	Evaluates one sympy monomial (already isolated from a sum) as (coefficient, matrix),
-	substituting each variable with its shift matrix and combining via Kronecker product, in the
-	order given by variables. Negative exponents are reduced mod the shift matrix's own period
-	first (x**-1 == x**(l-1) in F_2[x]/(x^l-1)), avoiding ever computing a matrix inverse.
+	Evaluates a single sympy monomial as the Kronecker product of the powers of the shift matrices, in the order of
+	variables. Negative exponents are reduced mod the size of the shift matrix.
 
 	PARAMETERS
-		term (sympy.Expr): a single monomial term
+		term (sympy.Expr): a single monomial
 		variables (list[sympy.Symbol]): variables substituted, in Kronecker order
 		shiftMatrices (list[np.ndarray]): shift matrix per variable, same order as variables
 	RETURN
-		coefficient (int): the monomial's coefficient mod 2
-		block (np.ndarray): the evaluated Kronecker-product block
+		coefficient (int): the coefficient of the monomial mod 2
+		block (np.ndarray): the evaluated Kronecker product
 	"""
 	coeff, rest = term.as_coeff_Mul()
 	powers = rest.as_powers_dict()
@@ -316,16 +346,15 @@ def _sympy_monomial_to_matrix(term, variables, shiftMatrices):
 
 def sympy_expr_to_matrix_expr(expr, variables, shiftMatrices):
 	"""
-	Evaluates a Laurent polynomial sympy expression as a matrix over F_2, substituting each
-	variable with its shift matrix. The sympy analogue of monomial_expr_to_matrix_expr, which
-	only parses strings over the fixed pair x, y; this takes an arbitrary number of variables.
+	Evaluates a Laurent polynomial in any number of variables as a matrix over F2, substituting each variable by its
+	shift matrix. The sympy analogue of monomial_expr_to_matrix_expr.
 
 	PARAMETERS
-		expr (sympy.Expr): Laurent polynomial expression
+		expr (sympy.Expr): Laurent polynomial
 		variables (list[sympy.Symbol]): variables substituted, in Kronecker order
 		shiftMatrices (list[np.ndarray]): shift matrix per variable, same order as variables
 	RETURN
-		result (np.ndarray): the evaluated matrix expression, mod 2
+		result (np.ndarray): the evaluated matrix, mod 2
 	"""
 	latticeSize = 1
 	for shift in shiftMatrices:
@@ -336,3 +365,23 @@ def sympy_expr_to_matrix_expr(expr, variables, shiftMatrices):
 		if coeff:
 			result = (result + coeff * block) % 2
 	return result
+
+
+# consistency checks of the homotopy perturbation lemma
+def assert_hpl_consistent(X, sdrPert):
+	"""
+	Asserts that reducing a grid to vector spaces over F2 commutes with applying the homotopy perturbation lemma, i.e.
+	that X.vectorspacesf2().apply_hpl() agrees with sdrPert = X.apply_hpl().
+
+	PARAMETERS
+		X (Grid): grid over the Laurent ring category
+		sdrPert (SpecialDeformationRetract): X.apply_hpl()
+	"""
+	XVec = X.vectorspacesf2()
+	XVecSdr = XVec.apply_hpl()
+	assert XVecSdr.projection.source.compare(sdrPert.projection.source.vectorspacesf2()), "X complex does not agree."
+	assert XVecSdr.projection.target.compare(sdrPert.projection.target.vectorspacesf2()), "Y complex does not agree."
+	assert XVecSdr.inclusion.compare(sdrPert.inclusion.vectorspacesf2()), "Inclusion do not agree."
+	assert XVecSdr.pProjection.source.compare(sdrPert.pProjection.source.vectorspacesf2()), "Perturbed X complex does not agree."
+	assert XVecSdr.pProjection.target.compare(sdrPert.pProjection.target.vectorspacesf2()), "Perturbed Y complex does not agree."
+	assert XVecSdr.pInclusion.compare(sdrPert.pInclusion.vectorspacesf2()), "Perturbed inclusions do not agree."

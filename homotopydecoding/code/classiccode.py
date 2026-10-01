@@ -6,12 +6,14 @@ from .codes import Code
 
 class RepititionCode(Code):
     """
-	Class to define the repition code, a classical error correction code.
-	"""
+    The repetition code, a classical code with checks between neighbouring bits.
+    """
     def __init__(self, n):
         """
+        Builds the (n-1) x n parity check matrix of the open repetition code.
+
         PARAMETERS
-            n (int): number of qubits
+            n (int): number of bits
         """
         H = np.zeros((n-1, n), dtype=np.int64)
         for check in range(n-1):
@@ -21,18 +23,25 @@ class RepititionCode(Code):
         complex = ChainComplex([C0, C1], [VectorSpaceMorphismF2(C1, C0, H)])
         super().__init__(n, 1, n, 1, complex)
 
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name and parameters of the code
+        """
         return f"Repitition code [[{self.n}, {self.k}, {self.d}]]"
 
 
 class RepititionDangCode(Code):
     """
-    Class to define the repition code, a classical error correction code.
+    The repetition code with an additional check on the last bit, which has no logical bits.
     """
     def __init__(self, n):
         """
+        Builds the n x n parity check matrix of the dangling repetition code.
+
         PARAMETERS
-            n (int): number of qubits
+            n (int): number of bits
         """
         H = np.zeros((n, n), dtype=np.int64)
         for check in range(n-1):
@@ -43,18 +52,25 @@ class RepititionDangCode(Code):
         complex = ChainComplex([C0, C1], [VectorSpaceMorphismF2(C1, C0, H)])
         super().__init__(n, 0, 0, 1, complex)
 
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name and parameters of the code
+        """
         return f"Dangeling Repitition code [[{self.n}, {self.k}, {self.d}]]"
 
 
 class RepititionCyclicCode(Code):
     """
-    Class to define the repition code, a classical error correction code.
+    The cyclic repetition code, with an additional check between the last and the first bit.
     """
     def __init__(self, n):
         """
+        Builds the n x n parity check matrix of the cyclic repetition code.
+
         PARAMETERS
-            n (int): number of qubits
+            n (int): number of bits
         """
         H = np.zeros((n, n), dtype=np.int64)
         for check in range(n):
@@ -64,22 +80,23 @@ class RepititionCyclicCode(Code):
         complex = ChainComplex([C0, C1], [VectorSpaceMorphismF2(C1, C0, H)])
         super().__init__(n, 1, n, 1, complex)
 
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name and parameters of the code
+        """
         return f"Cyclic Repitition code [[{self.n}, {self.k}, {self.d}]]"
 
-class HammingCode(Code): 
-    """
-    Class to define the Hamming code.
 
-    PARAMETERS
-        n (int): number of qubits
-        k (int): number of logical qubits
-        d (int): distance of the code
-        qLevel (int): level of qubit encoding in code 
-        complex (ChainComplex): underlying chain comlpex of a CSS code
-        H (scipy.sparse): sparse parity check matrix
+class HammingCode(Code):
+    """
+    The classical [7, 4, 3] Hamming code.
     """
     def __init__(self):
+        """
+        Builds the 3 x 7 parity check matrix of the Hamming code.
+        """
         H = np.array([
             [1, 0, 0, 1, 0, 1, 1],
             [0, 1, 0, 1, 1, 0, 1],
@@ -89,5 +106,10 @@ class HammingCode(Code):
         complex = ChainComplex([C0, C1], [VectorSpaceMorphismF2(C1, C0, H)])
         super().__init__(7, 4, 3, 1, complex)
 
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name and parameters of the code
+        """
         return f"Hamming code [{self.n}, {self.k}, {self.d}]"

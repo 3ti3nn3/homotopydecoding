@@ -7,118 +7,18 @@ from .. import toolbox
 from .laurentring import LaurentRingMorphism
 
 
-def _assert_vectorspacef2(self):
-    morphismCls = self._morphism_class()
-    assert morphismCls is VectorSpaceMorphismF2, (
-        f"{type(self).__name__} method only implemented for VectorSpaceMorphismF2, got {morphismCls.__name__}."
-    )
-
-
-def split_short_exact_sequence(inclusion: ChainMorphism, retraction: list[Morphism], projection: ChainMorphism, section: list[Morphism]) -> tuple[ChainMorphism, ChainMorphism]:
-    """
-    Corrects a candidate degreewise retraction/section of a split short exact sequence of chain
-    complexes 0 -> A -inclusion-> B -projection-> C -> 0 into genuine chain morphisms B -> A /
-    C -> B. Solves one global sparse linear system (Kronecker-vectorized, since neighboring
-    degrees are coupled) for the correction via toolbox.mod2_solve_particular - solvable exactly
-    when the sequence splits as chain complexes.
-
-    PARAMETERS
-        inclusion (ChainMorphism): A -> B
-        retraction (list[Morphism]): candidate retraction, retraction[d]: B_d -> A_d
-        projection (ChainMorphism): B -> C
-        section (list[Morphism]): candidate section, section[d]: C_d -> B_d
-    RETURN
-        retraction (ChainMorphism): B -> A
-        section (ChainMorphism): C -> B
-    RAISES
-        ValueError: if the sequence does not split as chain complexes
-    """
-    A, B, C = inclusion.source, inclusion.target, projection.target
-    _assert_vectorspacef2(B)
-    length = len(B.chains)
-
-    iMat = [inclusion.morphism(d).morphism for d in range(length)]
-    rMat = [retraction[d].morphism for d in range(length)]
-    pMat = [projection.morphism(d).morphism for d in range(length)]
-    sMat = [section[d].morphism for d in range(length)]
-    dB = [B.differential(d).morphism for d in range(length - 1)]
-    dA = [A.differential(d).morphism for d in range(length - 1)]
-    dC = [C.differential(d).morphism for d in range(length - 1)]
-
-    Adim = [m.shape[1] for m in iMat]
-    Cdim = [m.shape[0] for m in pMat]
-
-    deltaPrime = [
-        toolbox.mod2_sparse((dA[d] @ rMat[d + 1] + rMat[d] @ dB[d]) @ sMat[d + 1])
-        for d in range(length - 1)
-    ]
-
-    # Unknowns w(d): A_d x C_d, flattened column-major, concatenated over d=0..length-1.
-    sizes = [Adim[d] * Cdim[d] for d in range(length)]
-    offsets = [0]
-    for size in sizes:
-        offsets.append(offsets[-1] + size)
-    totalVars = offsets[-1]
-
-    # Equation d (d=0..length-2): dA(d)@w(d+1) + w(d)@dC(d) = delta'(d)
-    #   vec(dA(d)@w(d+1)) = kron(I_{C_{d+1}}, dA(d)) @ vec(w(d+1))  -- writes into w(d+1)'s slot
-    #   vec(w(d)@dC(d))   = kron(dC(d)^T, I_{A_d})   @ vec(w(d))    -- writes into w(d)'s slot
-    # Degree 0 only ever appears via its w(d) slot (equation d=0); degree length-1 only ever
-    # appears via its w(d+1) slot (equation d=length-2) - boundaries fall out of the range
-    # bounds automatically, no special-casing needed.
-    rowBlocks, rhsBlocks = [], []
-    for d in range(length - 1):
-        rowSize = Adim[d] * Cdim[d + 1]
-        coeffNext = kron(eye(Cdim[d + 1], format="csr", dtype=int), dA[d], format="csr")
-        coeffCur = kron(dC[d].transpose(), eye(Adim[d], format="csr", dtype=int), format="csr")
-        row = csr_matrix((rowSize, totalVars), dtype=int).tolil()
-        row[:, offsets[d + 1]:offsets[d + 2]] = coeffNext
-        row[:, offsets[d]:offsets[d + 1]] = coeffCur
-        rowBlocks.append(toolbox.mod2_sparse(row.tocsr()))
-        rhsBlocks.append(deltaPrime[d].reshape((rowSize, 1), order="F"))
-
-    D_total = vstack(rowBlocks, format="csr") if rowBlocks else csr_matrix((0, totalVars), dtype=int)
-    rhs = vstack(rhsBlocks, format="csr") if rhsBlocks else csr_matrix((0, 1), dtype=int)
-
-    try:
-        xVec = toolbox.mod2_solve_particular(D_total, rhs)
-    except ValueError as exc:
-        raise ValueError(
-            "split_short_exact_sequence(): the sequence does not split as chain complexes - no "
-            "chain-map retraction/section exists."
-        ) from exc
-
-    w = [
-        xVec[offsets[d]:offsets[d + 1], :].reshape((Adim[d], Cdim[d]), order="F")
-        for d in range(length)
-    ]
-    correctedR = [toolbox.mod2_sparse(rMat[d] + w[d] @ pMat[d]) for d in range(length)]
-
-    e = [
-        toolbox.mod2_sparse(eye(iMat[d].shape[0], format="csr", dtype=int) - iMat[d] @ correctedR[d])
-        for d in range(length)
-    ]
-    correctedS = [toolbox.mod2_sparse(e[d] @ sMat[d]) for d in range(length)]
-
-    retraction = ChainMorphism(B, A, [
-        VectorSpaceMorphismF2(B.chain(d), A.chain(d), correctedR[d]) for d in range(length)
-    ])
-    section = ChainMorphism(C, B, [
-        VectorSpaceMorphismF2(C.chain(d), B.chain(d), correctedS[d]) for d in range(length)
-    ])
-    return retraction, section
-
-
 class ChainComplex(Object):
     """
-    Class to define a chain complex over a category
-
-    PARAMETERS
-        chains (list[Object]): list of chains
-        differentials (list[Morphism]): differentials[i] = d_{i+1}: C_{i+1} -> C_i,
-            shape (len(chains) - 1; no trivial d_0 stub is stored).
+    Chain complex ... -> C_{i+1} -d_{i+1}-> C_i -> ... over a category, with chains C_0, ..., C_{n-1}.
     """
     def __init__(self, chains, differentials):
+        """
+        Stores the chains and differentials and checks shapes and d^2 = 0.
+
+        PARAMETERS
+            chains (list[Object]): the chains C_i
+            differentials (list[Morphism]): differentials[i] = d_{i+1}: C_{i+1} -> C_i, len(chains) - 1 of them
+        """
         self.chains = chains
         self.differentials = differentials
 
@@ -126,6 +26,9 @@ class ChainComplex(Object):
 
     @classmethod
     def identity(cls):
+        """
+        Not implemented, since the tensor unit depends on the category of the chains.
+        """
         raise ValueError(
             "Not implemented: a chain complex has no canonical tensor unit without knowing "
             "which concrete Object type its chains are built from."
@@ -133,15 +36,24 @@ class ChainComplex(Object):
 
     @classmethod
     def zero(cls):
+        """
+        RETURN
+            zero (ChainComplex): the complex without chains
+        """
         return cls([], [])
 
     @property
     def object(self) -> Object:
+        """
+        RETURN
+            object (ChainComplex): self
+        """
         return self
 
     def _check_structure(self):
         """
-        Checks the correct shape and the boundary condition.
+        Checks the number, sources and targets of the differentials, and d^2 = 0 if the category can verify it. Raises a
+        ValueError otherwise.
         """
         if self.differentials and len(self.differentials) != len(self.chains) - 1:
             raise ValueError(
@@ -157,6 +69,13 @@ class ChainComplex(Object):
                     raise ValueError(f"Boundary condition violated d^2=0 at degree {i}.")
 
     def _morphism_class(self):
+        """
+        The morphism class of the category, from the differentials, or VectorSpaceMorphismF2 for chains over F2 without
+        differentials.
+
+        RETURN
+            morphismCls (type): subclass of Morphism
+        """
         if self.differentials:
             return type(self.differentials[0])
         if self.chains and isinstance(self.chains[0], VectorSpaceF2):
@@ -166,10 +85,49 @@ class ChainComplex(Object):
             return VectorSpaceMorphismF2
         raise ValueError("Cannot infer the morphism type: this complex has no differentials.")
 
-    def is_zero(self) -> bool:
-        return all(chain.is_zero() for chain in self.chains)
+    def _assert_vectorspacef2(self):
+        """
+        Asserts that the category is vector spaces over F2, for methods only implemented there. Also called on
+        ChainMorphism, which has a _morphism_class as well.
+        """
+        morphismCls = self._morphism_class()
+        assert morphismCls is VectorSpaceMorphismF2, (
+            f"{type(self).__name__} method only implemented for VectorSpaceMorphismF2, got {morphismCls.__name__}."
+        )
 
+    # access to chains and differentials
+    def chain(self, i: int) -> Object:
+        """
+        PARAMETERS
+            i (int): degree, may lie outside the complex
+        RETURN
+            chain (Object): C_i, the zero object outside the complex
+        """
+        if 0 <= i < len(self.chains):
+            return self.chains[i]
+        return type(self.chains[0]).zero()
+
+    def differential(self, i: int) -> Morphism:
+        """
+        PARAMETERS
+            i (int): degree of the target, may lie outside the complex
+        RETURN
+            differential (Morphism): d_{i+1}: C_{i+1} -> C_i, the zero map outside the complex
+        """
+        if 0 <= i < len(self.differentials):
+            return self.differentials[i]
+        return self._morphism_class().zero(self.chain(i + 1), self.chain(i))
+
+    # direct sums and tensor products
     def oplus(self, other: Object) -> Object:
+        """
+        Degreewise direct sum.
+
+        PARAMETERS
+            other (ChainComplex): the second summand
+        RETURN
+            sum (ChainComplex): self (+) other
+        """
         if not isinstance(other, ChainComplex):
             raise ValueError("other unexpected class object.")
         length = max(len(self.chains), len(other.chains))
@@ -179,8 +137,13 @@ class ChainComplex(Object):
 
     def otimes(self, other: Object) -> Object:
         """
-        Tensor product of two chain complexes, (C (x) D)_k = (+)_i C_i (x) D_{k-i} with the
-        bidiagonal differential d^C_i (x) id_{D_j} + id_{C_i} (x) d^D_j placed via _block_morphism.
+        Tensor product (C (x) D)_k = (+)_i C_i (x) D_{k-i}, ordered by ascending i, with the bidiagonal differential
+        d^C_i (x) id + id (x) d^D_j.
+
+        PARAMETERS
+            other (ChainComplex): the second factor
+        RETURN
+            product (ChainComplex): self (x) other
         """
         if not isinstance(other, ChainComplex):
             raise ValueError("other unexpected class object.")
@@ -191,6 +154,9 @@ class ChainComplex(Object):
         tensorDegree = selfDegree + otherDegree - 1
 
         def blocks(k):
+            """
+            The degrees i of self contributing to total degree k.
+            """
             lo, hi = max(0, k - otherDegree + 1), min(selfDegree - 1, k)
             return list(range(lo, hi + 1)) if lo <= hi else []
 
@@ -225,7 +191,23 @@ class ChainComplex(Object):
 
         return ChainComplex(tensorChains, tensorDifferentials)
 
+    # comparison and duality
+    def is_zero(self) -> bool:
+        """
+        RETURN
+            zero (bool): True if every chain is zero
+        """
+        return all(chain.is_zero() for chain in self.chains)
+
     def compare(self, other: Object) -> bool:
+        """
+        Whether other has the same chains and differentials.
+
+        PARAMETERS
+            other (Object): the complex to compare with
+        RETURN
+            equal (bool): True if they agree
+        """
         if not isinstance(other, ChainComplex):
             return False
         length = max(len(self.chains), len(other.chains))
@@ -233,63 +215,21 @@ class ChainComplex(Object):
             return False
         return all(self.differential(i).compare(other.differential(i)) for i in range(length - 1))
 
-    def chain(self, i: int) -> Object:
-        """
-        Access for chain i.
-
-        RETURN
-            chain (Object): chain i
-        """
-        if 0 <= i < len(self.chains):
-            return self.chains[i]
-        return type(self.chains[0]).zero()
-
-    def differential(self, i: int) -> Morphism:
-        """
-        Access for differential d_{i+1}: C_{i+1} -> C_i, treating any i outside [0, len(differentials)) as the implicit
-        zero map of the correct shape.
-
-        RETURN
-            differential (Morphism): differential i
-        """
-        if 0 <= i < len(self.differentials):
-            return self.differentials[i]
-        return self._morphism_class().zero(self.chain(i + 1), self.chain(i))
-
-    def vectorspacesf2(self) -> ChainComplex:
-        """
-        Converts a chain complex built over the LaurentRing category to the corresponding chain
-        complex over VectorSpaceF2, by applying LaurentRing.vectorspacesf2()/
-        LaurentRingMorphism.vectorspacesf2() to every chain/differential. Only implemented for
-        complexes of LaurentRing/LaurentRingMorphism.
-
-        RETURN
-            complex (ChainComplex): the same complex, translated into VectorSpaceF2/VectorSpaceMorphismF2
-        """
-        if self._morphism_class() is not LaurentRingMorphism:
-            raise ValueError(
-                f"vectorspacesf2() only implemented for LaurentRingMorphism complexes, got {self._morphism_class().__name__}."
-            )
-        chains = [chain.vectorspacesf2() for chain in self.chains]
-        differentials = [d.vectorspacesf2() for d in self.differentials]
-        return ChainComplex(chains, differentials)
-
     def dual(self) -> ChainComplex:
         """
-        Dual of the chain complex. Checks before execution whether underlying function is implemented.
+        The dual complex, with dual chains and differentials in reversed order.
 
         RETURN
-            dualComplex (ChainComplex): dual chain complex, C^*_{i} = C_{i}, d_{C^*, i} = (d_{C, i})^T
+            dualComplex (ChainComplex): the dual chain complex
         """
         dualChains = list(reversed([chain.dual() for chain in self.chains]))
         dualDifferentials = list(reversed([d.dual() for d in self.differentials]))
         return ChainComplex(dualChains, dualDifferentials)
 
+    # subcomplexes and shifts
     def subcomplex(self, low: int, high: int) -> ChainComplex:
         """
-        Selects the subcomplex consisting of the chains C_i with low <= i < high, and the
-        differentials between them (chain(i)/differential(i) already treat out-of-range indices
-        as the zero object/morphism, so low/high need not lie within [0, len(self.chains))).
+        The subcomplex of the chains C_i with low <= i < high, where chains outside the complex are zero.
 
         PARAMETERS
             low (int): lowest degree to keep (inclusive)
@@ -303,12 +243,12 @@ class ChainComplex(Object):
 
     def shift(self, n: int) -> ChainComplex:
         """
-        Shifts the chains and the differentials of the chain complex by n>0.
+        Shifts the complex up by prepending a zero chain.
 
         PARAMETERS
-            n (int): number to shift the complex by
-        RETURNS
-            (ChainComplex): shifted chain comlpex
+            n (int): number of degrees to shift by
+        RETURN
+            shifted (ChainComplex): the shifted chain complex
         """
         morphismCls = self._morphism_class()
 
@@ -317,50 +257,42 @@ class ChainComplex(Object):
 
         return ChainComplex(chains, differenetials)
 
+    # homology
     def cycles(self, i: int):
         """
-        Computes the kernel of the boundary map d_i: C_i -> C_{i-1}. i may be outside the
-        complex's own range, in which case it's treated as the (trivial) zero chain.
-        Not implemented for every category.
+        The cycles Z_i, the kernel of d_i: C_i -> C_{i-1}. Not implemented for every category.
 
-        PARAMETER
-            i (int): index of the chain complex
+        PARAMETERS
+            i (int): degree, may lie outside the complex
         RETURN
-            kernel (): basis of the kernel, shape (dim(Z_i), dim(C_i)),
-                kernel[j] = j-th basis representative of Z_i
+            inclusion (Morphism): Z_i -> C_i
         """
         return self.differential(i - 1).kernel()
 
     def boundaries(self, i: int):
         """
-        Computes the image of the boundary map d_{i+1}: C_{i+1} -> C_i. i may be outside the
-        complex's own range, in which case it's treated as the (trivial) zero chain.
-        Not implemented for every category.
+        The boundaries B_i, the image of d_{i+1}: C_{i+1} -> C_i. Not implemented for every category.
 
-        PARAMETER
-            i (int): index of the chain complex
+        PARAMETERS
+            i (int): degree, may lie outside the complex
         RETURN
-            image (np.ndarray): basis of the image, shape (dim(B_i), dim(C_i)),
-                image[j] = j-th basis representative of B_i
+            inclusion (Morphism): B_i -> C_i
         """
         return self.differential(i).image()
 
     def _homology(self, i: int) -> tuple[VectorSpaceF2, Morphism, Morphism]:
         """
-        Computes H_i(C) = Z_i/B_i together with its canonical projection C_i -> H_i(C) and an
-        inclusion H_i(C) -> C_i built from a chosen set of coset representatives of B_i in Z_i:
-        stack [B_i; Z_i] and take the pivot rows landing in the Z_i block - those are exactly a
-        set of Z_i rows independent of B_i. Shares this and the (B_i; H_i; complement)
-        change-of-basis inverse across all three results instead of recomputing them separately,
-        the way homology()/homology_projection()/homology_inclusion() used to. Only implemented
-        for VectorSpaceF2.
+        H_i = Z_i / B_i with its projection and an inclusion of representatives, the cycles independent of B_i. Shares
+        one change of basis to (B_i; H_i; complement) for all three. Only implemented over F2.
 
+        PARAMETERS
+            i (int): degree
         RETURN
-            homology (VectorSpaceF2): H_i, as an object
-            projection (Morphism): C_i -> H_i(C)
-            inclusion (Morphism): H_i(C) -> C_i
+            homology (VectorSpaceF2): H_i
+            projection (Morphism): C_i -> H_i
+            inclusion (Morphism): H_i -> C_i
         """
-        _assert_vectorspacef2(self)
+        self._assert_vectorspacef2()
         Z = self.cycles(i).morphism.transpose()
         B = self.boundaries(i).morphism.transpose()
         dimB = B.shape[0]
@@ -381,7 +313,15 @@ class ChainComplex(Object):
         return homology, projection, inclusion
 
     def homology(self, i: int) -> Object:
-        _assert_vectorspacef2(self)
+        """
+        The homology H_i, computing only its dimension. Only implemented over F2.
+
+        PARAMETERS
+            i (int): degree
+        RETURN
+            homology (VectorSpaceF2): H_i
+        """
+        self._assert_vectorspacef2()
         Z = self.cycles(i).morphism.transpose()
         B = self.boundaries(i).morphism.transpose()
         dimB = B.shape[0]
@@ -389,27 +329,42 @@ class ChainComplex(Object):
         return VectorSpaceF2(sum(1 for p in pivots if p >= dimB))
 
     def homology_projection(self, i: int) -> Morphism:
+        """
+        PARAMETERS
+            i (int): degree
+        RETURN
+            projection (Morphism): C_i -> H_i, see _homology
+        """
         return self._homology(i)[1]
 
     def homology_inclusion(self, i: int) -> Morphism:
+        """
+        PARAMETERS
+            i (int): degree
+        RETURN
+            inclusion (Morphism): H_i -> C_i, see _homology
+        """
         return self._homology(i)[2]
-    
+
     def homology_complex(self) -> ChainComplex:
+        """
+        RETURN
+            homologyComplex (ChainComplex): the homologies H_i with zero differentials
+        """
         chains = [self.homology(i) for i in range(len(self.chains))]
         differentials = [VectorSpaceMorphismF2.zero(chains[i + 1], chains[i]) for i in range(len(chains) - 1)]
         return ChainComplex(chains, differentials)
 
     def sdr(self) -> "SpecialDeformationRetract":
         """
-        Computes the canonical deformation retract of the chain complex onto its homology.
-        Only implemented for VectorSpaceF2.
+        The canonical special deformation retract of the complex onto its homology. Only implemented over F2.
 
         RETURN
             retract (SpecialDeformationRetract): (projection, inclusion, homotopy) onto the homology
         """
         from ..homotopy.homotopy import SpecialDeformationRetract
 
-        _assert_vectorspacef2(self)
+        self._assert_vectorspacef2()
 
         homologyData = [self._homology(i) for i in range(len(self.chains))]
 
@@ -438,18 +393,37 @@ class ChainComplex(Object):
         inclusion = ChainMorphism(homologyComplex, self, [data[2] for data in homologyData])
         return SpecialDeformationRetract(projection, inclusion, homotopy)
 
+    # reduction to vector spaces over F2
+    def vectorspacesf2(self) -> ChainComplex:
+        """
+        Converts a complex over the Laurent ring category to vector spaces over F2, chain by chain. Only implemented for
+        LaurentRingMorphism complexes.
+
+        RETURN
+            complex (ChainComplex): the same complex over VectorSpaceF2
+        """
+        if self._morphism_class() is not LaurentRingMorphism:
+            raise ValueError(
+                f"vectorspacesf2() only implemented for LaurentRingMorphism complexes, got {self._morphism_class().__name__}."
+            )
+        chains = [chain.vectorspacesf2() for chain in self.chains]
+        differentials = [d.vectorspacesf2() for d in self.differentials]
+        return ChainComplex(chains, differentials)
+
 
 class ChainMorphism(Morphism):
     """
-    Morphism between two chain complexes: a collection of linear maps
-    f_i : C_i -> D_i commuting with the differentials.
-
-    PARAMETERS
-        source (ChainComplex): source chain complex
-        target (ChainComplex): target chain complex
-        morphisms (list[np.ndarray]): morphisms[i] = f_i, shape (dim(D_i), dim(C_i))
+    Chain map f: C -> D, maps f_i: C_i -> D_i commuting with the differentials.
     """
     def __init__(self, source: ChainComplex, target: ChainComplex, morphisms: list[Morphism]):
+        """
+        Stores the maps and checks that they fit and commute with the differentials.
+
+        PARAMETERS
+            source (ChainComplex): source chain complex
+            target (ChainComplex): target chain complex
+            morphisms (list[Morphism]): morphisms[i] = f_i: C_i -> D_i, missing degrees are zero
+        """
         self.source = source
         self.target = target
         self.morphisms = morphisms
@@ -458,10 +432,10 @@ class ChainMorphism(Morphism):
     @classmethod
     def identity(cls, sourcetarget: ChainComplex) -> ChainMorphism:
         """
-        Initializes the idenity chain map between the same complex: id: C_{i} -> C_{i}.
-
         PARAMETERS
-            (ChainMorphism): identity chain morphism between sourcetarget
+            sourcetarget (ChainComplex): source and target
+        RETURN
+            identity (ChainMorphism): id: C_i -> C_i in every degree
         """
         morphismCls = sourcetarget._morphism_class()
         morphisms = [morphismCls.identity(chain) for chain in sourcetarget.chains]
@@ -470,12 +444,13 @@ class ChainMorphism(Morphism):
     @classmethod
     def zero(cls, source: ChainComplex = None, target: ChainComplex = None) -> ChainMorphism:
         """
-        Initializes the zero chain map between two complexes: 0: C_{i} -> D_{i}. Every degree is
-        implicitly the zero map (see morphism()), so no explicit morphisms need constructing.
+        The zero chain map, without explicit maps since missing degrees are zero (see morphism).
 
         PARAMETERS
-            source (ChainComplex): source chain complex
-            target (ChainComplex): target chain complex
+            source (ChainComplex | None): source chain complex, the zero complex if None
+            target (ChainComplex | None): target chain complex, the zero complex if None
+        RETURN
+            zero (ChainMorphism): 0
         """
         if source is None:
             source = ChainComplex.zero()
@@ -486,15 +461,13 @@ class ChainMorphism(Morphism):
     @classmethod
     def block(cls, morphisms: list[list[Morphism]]) -> ChainMorphism:
         """
-        Builds a chain morphism from a matrix of block morphisms: source = (+)_j source_j,
-        target = (+)_i target_i.
+        The block chain map (+)_j source_j -> (+)_i target_i, assembled degree by degree. Zero blocks can be given as
+        the literal 0, but every row and column needs a nonzero entry to infer its complex.
 
         PARAMETERS
-            morphisms (list[list[Morphisms]]): blocks of morphisms
-                morphism[i][j]: source_j -> target_i
-                morphism[i]j] = 0: zero map: source_j -> target_i
-        RETURNS
-            ChainMorphism: (+)_j source_j -> (+)_i target_i
+            morphisms (list[list[ChainMorphism]]): morphisms[i][j]: source_j -> target_i, or 0
+        RETURN
+            block (ChainMorphism): (+)_j source_j -> (+)_i target_i
         """
         numRows = len(morphisms)
         numCols = len(morphisms[0]) if numRows else 0
@@ -538,39 +511,11 @@ class ChainMorphism(Morphism):
 
         return cls(source, target, degreeMorphisms)
 
-    def morphism(self, i: int) -> Morphism:
-        """
-        morphism C_i -> D_i, treating any i outside [0, len(morphisms)) as the implicit zero map of
-        the correct shape.
-
-        RETURN
-            (Morphism): i-th morphism
-        """
-        if 0 <= i < len(self.morphisms):
-            return self.morphisms[i]
-        return self._morphism_class().zero(self.source.chain(i), self.target.chain(i))
-
-    def _morphism_class(self):
-        if self.morphisms:
-            return type(self.morphisms[0])
-        return self.source._morphism_class()
-
-    def vectorspacesf2(self) -> ChainMorphism:
-        """
-        Converts a chain morphism built over the LaurentRing category to the corresponding chain
-        morphism over VectorSpaceF2.
-
-        RETURN
-            morphism (ChainMorphism): the same morphism, translated into VectorSpaceMorphismF2
-        """
-        if self._morphism_class() is not LaurentRingMorphism:
-            raise ValueError(
-                f"vectorspacesf2() only implemented for LaurentRingMorphism morphisms, got {self._morphism_class().__name__}."
-            )
-        morphisms = [m.vectorspacesf2() for m in self.morphisms]
-        return ChainMorphism(self.source.vectorspacesf2(), self.target.vectorspacesf2(), morphisms)
-
     def _check_structure(self):
+        """
+        Checks that every f_i maps C_i -> D_i, and that d f = f d if the category can verify it. Raises a ValueError
+        otherwise.
+        """
         length = max(len(self.source.chains), len(self.target.chains))
         for i, f in enumerate(self.morphisms):
             if not f.source.compare(self.source.chain(i)) or not f.target.compare(self.target.chain(i)):
@@ -582,7 +527,35 @@ class ChainMorphism(Morphism):
                 if not lhs.compare(rhs):
                     raise ValueError(f"Chain morphism does not commute at degree {i}.")
 
+    def _morphism_class(self):
+        """
+        RETURN
+            morphismCls (type): the morphism class of the maps, or of the source if there are none
+        """
+        if self.morphisms:
+            return type(self.morphisms[0])
+        return self.source._morphism_class()
+
+    # access to the maps
+    def morphism(self, i: int) -> Morphism:
+        """
+        PARAMETERS
+            i (int): degree, may lie outside the given maps
+        RETURN
+            morphism (Morphism): f_i: C_i -> D_i, the zero map outside the given maps
+        """
+        if 0 <= i < len(self.morphisms):
+            return self.morphisms[i]
+        return self._morphism_class().zero(self.source.chain(i), self.target.chain(i))
+
+    # arithmetic
     def plus(self, other: ChainMorphism) -> ChainMorphism:
+        """
+        PARAMETERS
+            other (ChainMorphism): chain map with the same source and target
+        RETURN
+            sum (ChainMorphism): self + other, degreewise
+        """
         if not self.source.compare(other.source) or not self.target.compare(other.target):
             raise ValueError("Source and target must match for addition.")
         length = max(len(self.source.chains), len(self.target.chains))
@@ -590,6 +563,12 @@ class ChainMorphism(Morphism):
         return ChainMorphism(self.source, self.target, morphisms)
 
     def minus(self, other: ChainMorphism) -> ChainMorphism:
+        """
+        PARAMETERS
+            other (ChainMorphism): chain map with the same source and target
+        RETURN
+            difference (ChainMorphism): self - other, degreewise
+        """
         if not self.source.compare(other.source) or not self.target.compare(other.target):
             raise ValueError("Source and target must match for subtraction.")
         length = max(len(self.source.chains), len(self.target.chains))
@@ -598,7 +577,12 @@ class ChainMorphism(Morphism):
 
     def times(self, other: ChainMorphism) -> ChainMorphism:
         """
-        Composition self . other : other.source -> self.target.
+        Composition self . other: other.source -> self.target, degreewise.
+
+        PARAMETERS
+            other (ChainMorphism): chain map whose target is the source of self
+        RETURN
+            composition (ChainMorphism): self . other
         """
         if not self.source.compare(other.target):
             raise ValueError("Source of self must match target of other for composition.")
@@ -606,7 +590,14 @@ class ChainMorphism(Morphism):
         morphisms = [self.morphism(i).times(other.morphism(i)) for i in range(length)]
         return ChainMorphism(other.source, self.target, morphisms)
 
+    # direct sums and tensor products
     def oplus(self, other: ChainMorphism) -> ChainMorphism:
+        """
+        PARAMETERS
+            other (ChainMorphism): the second summand
+        RETURN
+            sum (ChainMorphism): self (+) other, degreewise
+        """
         newSource = self.source.oplus(other.source)
         newTarget = self.target.oplus(other.target)
         length = max(len(self.source.chains), len(other.source.chains), len(self.target.chains), len(other.target.chains))
@@ -615,8 +606,12 @@ class ChainMorphism(Morphism):
 
     def otimes(self, other: ChainMorphism) -> ChainMorphism:
         """
-        Tensor product f (x) g : A (x) B -> C (x) D, block-diagonal in the same bidiagonal
-        block layout as ChainComplex.otimes.
+        Tensor product f (x) g: A (x) B -> C (x) D, block diagonal in the block layout of ChainComplex.otimes.
+
+        PARAMETERS
+            other (ChainMorphism): the second factor
+        RETURN
+            product (ChainMorphism): self (x) other
         """
         morphismCls = self._morphism_class()
         selfDegree = len(self.source.chains)
@@ -627,6 +622,9 @@ class ChainMorphism(Morphism):
         target = self.target.otimes(other.target)
 
         def blocks(k):
+            """
+            The degrees i of the first factor contributing to total degree k.
+            """
             lo, hi = max(0, k - otherDegree + 1), min(selfDegree - 1, k)
             return list(range(lo, hi + 1)) if lo <= hi else []
 
@@ -643,7 +641,16 @@ class ChainMorphism(Morphism):
 
         return ChainMorphism(source, target, morphisms)
 
+    # comparison
     def compare(self, other: ChainMorphism) -> bool:
+        """
+        Whether other has the same source, target and maps.
+
+        PARAMETERS
+            other (ChainMorphism): the chain map to compare with
+        RETURN
+            equal (bool): True if they agree
+        """
         if not isinstance(other, ChainMorphism):
             return False
         if not self.source.compare(other.source) or not self.target.compare(other.target):
@@ -652,15 +659,24 @@ class ChainMorphism(Morphism):
         return all(self.morphism(i).compare(other.morphism(i)) for i in range(length))
 
     def is_zero(self) -> bool:
+        """
+        RETURN
+            zero (bool): True if every f_i is zero
+        """
         length = max(len(self.source.chains), len(self.target.chains))
         return all(self.morphism(i).is_zero() for i in range(length))
 
     def is_empty(self) -> bool:
+        """
+        RETURN
+            empty (bool): True if source or target is zero
+        """
         return self.source.is_zero() or self.target.is_zero()
 
+    # restriction, duality and reduction to vector spaces over F2
     def subcomplex(self, low: int, high: int) -> ChainMorphism:
         """
-        Restricts the chain morphism to the degrees low <= i < high.
+        Restricts the chain map to the degrees low <= i < high.
 
         PARAMETERS
             low (int): lowest degree to keep (inclusive)
@@ -675,7 +691,10 @@ class ChainMorphism(Morphism):
 
     def dual(self) -> ChainMorphism:
         """
-        Computes the dual of object. 
+        The dual chain map, which requires source and target of the same length.
+
+        RETURN
+            dual (ChainMorphism): target^* -> source^*
         """
         if len(self.source.chains) != len(self.target.chains):
             raise ValueError("dual() requires source and target to have the same number of degrees.")
@@ -683,16 +702,30 @@ class ChainMorphism(Morphism):
         dualMorphisms = list(reversed([self.morphism(i).dual() for i in range(length)]))
         return ChainMorphism(self.target.dual(), self.source.dual(), dualMorphisms)
 
+    def vectorspacesf2(self) -> ChainMorphism:
+        """
+        Converts a chain map over the Laurent ring category to vector spaces over F2, map by map.
+
+        RETURN
+            morphism (ChainMorphism): the same chain map over VectorSpaceMorphismF2
+        """
+        if self._morphism_class() is not LaurentRingMorphism:
+            raise ValueError(
+                f"vectorspacesf2() only implemented for LaurentRingMorphism morphisms, got {self._morphism_class().__name__}."
+            )
+        morphisms = [m.vectorspacesf2() for m in self.morphisms]
+        return ChainMorphism(self.source.vectorspacesf2(), self.target.vectorspacesf2(), morphisms)
+
+    # kernels, images and the splittings of their short exact sequences (only over F2)
     def kernel(self) -> ChainMorphism:
         """
-        Kernel of the chain morphism. Always well-defined, unlike kernel_coimage_split()'s
-        retraction/section: the induced differential only uses each degree's retraction as a raw
-        linear map, never requiring it to itself commute with the differentials.
+        The kernel complex, with differential r d i from the degreewise retraction r of the kernel inclusion i. Always
+        well defined, since r need not commute with the differentials.
 
         RETURN
             inclusion (ChainMorphism): ker(f) -> source
         """
-        _assert_vectorspacef2(self)
+        ChainComplex._assert_vectorspacef2(self)
         length = len(self.source.chains)
         splits = [self.morphism(i).kernel_coimage_split() for i in range(length)]
         inclusions = [split[0] for split in splits]
@@ -708,14 +741,12 @@ class ChainMorphism(Morphism):
 
     def coimage(self) -> ChainMorphism:
         """
-        Coimage of the chain morphism, coim(f) = source/ker(f). Always well-defined, mirroring
-        kernel() - see its docstring: the induced differential only uses each degree's section as
-        a raw linear map, never requiring it to itself commute with the differentials.
+        The coimage complex source / ker(f), with differential p d s from the degreewise section s, as in kernel.
 
         RETURN
             projection (ChainMorphism): source -> coim(f)
         """
-        _assert_vectorspacef2(self)
+        ChainComplex._assert_vectorspacef2(self)
         length = len(self.source.chains)
         splits = [self.morphism(i).kernel_coimage_split() for i in range(length)]
         projections = [split[2] for split in splits]
@@ -731,12 +762,12 @@ class ChainMorphism(Morphism):
 
     def image(self) -> ChainMorphism:
         """
-        Image of the chain morphism. Always well-defined, mirroring kernel() - see its docstring.
+        The image complex, with differential r d i from the degreewise retraction r, as in kernel.
 
         RETURN
             inclusion (ChainMorphism): im(f) -> target
         """
-        _assert_vectorspacef2(self)
+        ChainComplex._assert_vectorspacef2(self)
         length = len(self.target.chains)
         splits = [self.morphism(i).image_cokernel_split() for i in range(length)]
         inclusions = [split[0] for split in splits]
@@ -752,13 +783,12 @@ class ChainMorphism(Morphism):
 
     def cokernel(self) -> ChainMorphism:
         """
-        Cokernel of the chain morphism, coker(f) = target/im(f). Always well-defined, mirroring
-        image() - see its docstring.
+        The cokernel complex target / im(f), with differential p d s from the degreewise section s, as in kernel.
 
         RETURN
             projection (ChainMorphism): target -> coker(f)
         """
-        _assert_vectorspacef2(self)
+        ChainComplex._assert_vectorspacef2(self)
         length = len(self.target.chains)
         splits = [self.morphism(i).image_cokernel_split() for i in range(length)]
         projections = [split[2] for split in splits]
@@ -774,22 +804,17 @@ class ChainMorphism(Morphism):
 
     def kernel_coimage_split(self) -> tuple[ChainMorphism, ChainMorphism, ChainMorphism, ChainMorphism]:
         """
-        Mirrors VectorSpaceMorphismF2.kernel_coimage_split() at the chain level. inclusion/
-        projection are always genuine chain maps (built like kernel()). retraction/section are
-        used as-is if they already commute, else corrected via split_short_exact_sequence() -
-        which succeeds only if 0 -> ker(f) -> A -> coim(f) -> 0 splits as chain complexes (!!).
-
-        Only implemented for VectorSpaceF2.
+        VectorSpaceMorphismF2.kernel_coimage_split on chain level. The degreewise retraction and section are corrected
+        by split_short_exact_sequence if they do not commute, which raises a ValueError if
+        0 -> ker(f) -> A -> coim(f) -> 0 does not split as chain complexes.
 
         RETURN
             inclusion (ChainMorphism): ker(f) -> A
             retraction (ChainMorphism): A -> ker(f)
-            projection (ChainMorphism): A -> coim(f), the canonical quotient
+            projection (ChainMorphism): A -> coim(f), the quotient
             section (ChainMorphism): coim(f) -> A
-        RAISES
-            ValueError: if the short exact sequence does not split as chain complexes
         """
-        _assert_vectorspacef2(self)
+        ChainComplex._assert_vectorspacef2(self)
         length = len(self.source.chains)
         splits = [self.morphism(i).kernel_coimage_split() for i in range(length)]
         inclusions = [split[0] for split in splits]
@@ -817,25 +842,21 @@ class ChainMorphism(Morphism):
             retraction = ChainMorphism(self.source, kernelComplex, retractions0)
             section = ChainMorphism(coimageComplex, self.source, sections0)
         except ValueError:
-            retraction, section = split_short_exact_sequence(inclusion, retractions0, projection, sections0)
+            retraction, section = self.split_short_exact_sequence(inclusion, retractions0, projection, sections0)
         return inclusion, retraction, projection, section
 
     def image_cokernel_split(self) -> tuple[ChainMorphism, ChainMorphism, ChainMorphism, ChainMorphism]:
         """
-        Mirrors kernel_coimage_split() on the target side (B = self.target, not self.source) -
-        splits only if 0 -> im(f) -> B -> coker(f) -> 0 splits as chain complexes (!!).
-
-        Only implemented for VectorSpaceF2.
+        kernel_coimage_split on the target side B. Raises a ValueError if 0 -> im(f) -> B -> coker(f) -> 0 does not
+        split as chain complexes.
 
         RETURN
             inclusion (ChainMorphism): im(f) -> B
             retraction (ChainMorphism): B -> im(f)
-            projection (ChainMorphism): B -> coker(f), the canonical quotient
+            projection (ChainMorphism): B -> coker(f), the quotient
             section (ChainMorphism): coker(f) -> B
-        RAISES
-            ValueError: if the short exact sequence does not split as chain complexes
         """
-        _assert_vectorspacef2(self)
+        ChainComplex._assert_vectorspacef2(self)
         length = len(self.target.chains)
         splits = [self.morphism(i).image_cokernel_split() for i in range(length)]
         inclusions = [split[0] for split in splits]
@@ -863,18 +884,108 @@ class ChainMorphism(Morphism):
             retraction = ChainMorphism(self.target, imageComplex, retractions0)
             section = ChainMorphism(cokernelComplex, self.target, sections0)
         except ValueError:
-            retraction, section = split_short_exact_sequence(inclusion, retractions0, projection, sections0)
-        
+            retraction, section = self.split_short_exact_sequence(inclusion, retractions0, projection, sections0)
+
         return inclusion, retraction, projection, section
 
+    @staticmethod
+    def split_short_exact_sequence(inclusion: ChainMorphism, retraction: list[Morphism], projection: ChainMorphism, section: list[Morphism]) -> tuple[ChainMorphism, ChainMorphism]:
+        """
+        Corrects a degreewise retraction and section of 0 -> A -inclusion-> B -projection-> C -> 0 into chain maps, by
+        solving one sparse linear system over all degrees with toolbox.mod2_solve_particular. Raises a ValueError if
+        the sequence does not split as chain complexes.
+
+        PARAMETERS
+            inclusion (ChainMorphism): A -> B
+            retraction (list[Morphism]): candidate retraction, retraction[d]: B_d -> A_d
+            projection (ChainMorphism): B -> C
+            section (list[Morphism]): candidate section, section[d]: C_d -> B_d
+        RETURN
+            retraction (ChainMorphism): B -> A
+            section (ChainMorphism): C -> B
+        """
+        A, B, C = inclusion.source, inclusion.target, projection.target
+        B._assert_vectorspacef2()
+        length = len(B.chains)
+
+        iMat = [inclusion.morphism(d).morphism for d in range(length)]
+        rMat = [retraction[d].morphism for d in range(length)]
+        pMat = [projection.morphism(d).morphism for d in range(length)]
+        sMat = [section[d].morphism for d in range(length)]
+        dB = [B.differential(d).morphism for d in range(length - 1)]
+        dA = [A.differential(d).morphism for d in range(length - 1)]
+        dC = [C.differential(d).morphism for d in range(length - 1)]
+
+        Adim = [m.shape[1] for m in iMat]
+        Cdim = [m.shape[0] for m in pMat]
+
+        deltaPrime = [
+            toolbox.mod2_sparse((dA[d] @ rMat[d + 1] + rMat[d] @ dB[d]) @ sMat[d + 1])
+            for d in range(length - 1)
+        ]
+
+        # Unknowns w(d): A_d x C_d, flattened column-major, concatenated over d=0..length-1.
+        sizes = [Adim[d] * Cdim[d] for d in range(length)]
+        offsets = [0]
+        for size in sizes:
+            offsets.append(offsets[-1] + size)
+        totalVars = offsets[-1]
+
+        # Equation d (d=0..length-2): dA(d)@w(d+1) + w(d)@dC(d) = delta'(d)
+        #   vec(dA(d)@w(d+1)) = kron(I_{C_{d+1}}, dA(d)) @ vec(w(d+1))  -- writes into w(d+1)'s slot
+        #   vec(w(d)@dC(d))   = kron(dC(d)^T, I_{A_d})   @ vec(w(d))    -- writes into w(d)'s slot
+        # Degree 0 only ever appears via its w(d) slot (equation d=0); degree length-1 only ever
+        # appears via its w(d+1) slot (equation d=length-2) - boundaries fall out of the range
+        # bounds automatically, no special-casing needed.
+        rowBlocks, rhsBlocks = [], []
+        for d in range(length - 1):
+            rowSize = Adim[d] * Cdim[d + 1]
+            coeffNext = kron(eye(Cdim[d + 1], format="csr", dtype=int), dA[d], format="csr")
+            coeffCur = kron(dC[d].transpose(), eye(Adim[d], format="csr", dtype=int), format="csr")
+            row = csr_matrix((rowSize, totalVars), dtype=int).tolil()
+            row[:, offsets[d + 1]:offsets[d + 2]] = coeffNext
+            row[:, offsets[d]:offsets[d + 1]] = coeffCur
+            rowBlocks.append(toolbox.mod2_sparse(row.tocsr()))
+            rhsBlocks.append(deltaPrime[d].reshape((rowSize, 1), order="F"))
+
+        D_total = vstack(rowBlocks, format="csr") if rowBlocks else csr_matrix((0, totalVars), dtype=int)
+        rhs = vstack(rhsBlocks, format="csr") if rhsBlocks else csr_matrix((0, 1), dtype=int)
+
+        try:
+            xVec = toolbox.mod2_solve_particular(D_total, rhs)
+        except ValueError as exc:
+            raise ValueError(
+                "split_short_exact_sequence(): the sequence does not split as chain complexes - no "
+                "chain-map retraction/section exists."
+            ) from exc
+
+        w = [
+            xVec[offsets[d]:offsets[d + 1], :].reshape((Adim[d], Cdim[d]), order="F")
+            for d in range(length)
+        ]
+        correctedR = [toolbox.mod2_sparse(rMat[d] + w[d] @ pMat[d]) for d in range(length)]
+
+        e = [
+            toolbox.mod2_sparse(eye(iMat[d].shape[0], format="csr", dtype=int) - iMat[d] @ correctedR[d])
+            for d in range(length)
+        ]
+        correctedS = [toolbox.mod2_sparse(e[d] @ sMat[d]) for d in range(length)]
+
+        retraction = ChainMorphism(B, A, [
+            VectorSpaceMorphismF2(B.chain(d), A.chain(d), correctedR[d]) for d in range(length)
+        ])
+        section = ChainMorphism(C, B, [
+            VectorSpaceMorphismF2(C.chain(d), B.chain(d), correctedS[d]) for d in range(length)
+        ])
+        return retraction, section
+
+    # mapping cone
     def cone(self) -> ChainComplex:
         """
-        Mapping cone of the chain complex morphism f: C -> D:
-            objects: MC(f)_i = D_i (+) C_{i-1}
-            differentials d_{MC(f),i} = [[d_{D,i}, f_i], [0, d_{C,i-1}]]
+        The mapping cone of f: C -> D, MC(f)_i = D_i (+) C_{i-1} with differential [[d_D, f], [0, d_C]].
 
         RETURN
-            complex (ChainComplex): mapping cone chain complex of f
+            complex (ChainComplex): the mapping cone of f
         """
         morphismCls = self._morphism_class()
         degrees = max(len(self.source.chains) + 1, len(self.target.chains))
@@ -896,10 +1007,12 @@ class ChainMorphism(Morphism):
 
     def cone_homotopy(self) -> "HomotopyEquivalence":
         """
-        Computes the canonical homotopy equivalence cone(f) ~ ker(f)[-1] (+) coker(f).
+        The canonical homotopy equivalence cone(f) ~ ker(f)[-1] (+) coker(f), from the homological perturbation lemma
+        applied to the grid of the cone.
 
-        RETURN  
-            homEquiv (HomotopyEquivalence): homotopy equivalence cone(f) ~ ker(f)[-1] (+) coker(f)
+        RETURN
+            homEquiv (HomotopySectionRetraction): the perturbed homotopy section of the grid
+            X (Grid): the grid
         """
         from ..homotopy.homotopy import HomotopyEquivalence
         from ..homotopy.grid import Grid
@@ -908,10 +1021,10 @@ class ChainMorphism(Morphism):
         D = self.target
 
         grid = {
-            (2, 3): [D.chain(2), 0, D.differential(1), 0, 0], 
-            (2, 2): [D.chain(1), 0, D.differential(0), 0, 0], 
-            (2, 1): [D.chain(0), 0, 0, 0, 0], 
-            (3, 2): [C.chain(1), self.morphism(1), C.differential(0), 0, 0], 
+            (2, 3): [D.chain(2), 0, D.differential(1), 0, 0],
+            (2, 2): [D.chain(1), 0, D.differential(0), 0, 0],
+            (2, 1): [D.chain(0), 0, 0, 0, 0],
+            (3, 2): [C.chain(1), self.morphism(1), C.differential(0), 0, 0],
             (3, 1): [C.chain(0), self.morphism(0), 0, 0, 0]
         }
 
@@ -919,21 +1032,17 @@ class ChainMorphism(Morphism):
         sdr = X.apply_hpl()
 
         return sdr.perturbedHomotopySection, X
-    
+
     def cone_split_sequence(self):
         """
-        Checks whether the short exact sequence
-            0 -> ker(f)[-1] -> Y -> coker(f) -> 0
-        splits as chain complexes, where Y is cone_homotopy()'s reduced middle complex rather
-        than the raw cone(f).
+        Splits 0 -> ker(f)[-1] -> Y -> coker(f) -> 0 as chain complexes, with Y the reduced middle complex of
+        cone_homotopy. Raises a ValueError if it does not split.
 
-        RETURNS
-            inclusion (ChainMorphism): inclusion ker(f)[-1] -> Y
+        RETURN
+            inclusion (ChainMorphism): ker(f)[-1] -> Y
             retraction (ChainMorphism): Y -> ker(f)[-1]
             projection (ChainMorphism): Y -> coker(f)
             section (ChainMorphism): coker(f) -> Y
-        RAISES
-            ValueError: if the short exact sequence does not split as chain complexes
         """
         morphismCls = self._morphism_class()
 
@@ -959,11 +1068,6 @@ class ChainMorphism(Morphism):
         inclusion = ChainMorphism(kernel, Y, incY)
         projection = ChainMorphism(Y, cokernel, proCokerBlock)
 
-        retraction, section = split_short_exact_sequence(inclusion, proY, projection, incCoker)
+        retraction, section = self.split_short_exact_sequence(inclusion, proY, projection, incCoker)
 
         return inclusion, retraction, projection, section
-
-
-
-
-        

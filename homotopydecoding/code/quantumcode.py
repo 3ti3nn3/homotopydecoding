@@ -10,18 +10,12 @@ from sympy import Matrix, symbols
 
 class SurfaceCode(Code):
     """
-    Class to define the surface code, a quantum error correction code.
-
-    PARAMETERS
-        n (int): number of qubits
-        k (int): number of logical qubits
-        d (int): distance of the code
-        qLevel (int): level of qubit encoding in code 
-        complex (ChainComplex): underlying chain comlpex of a CSS code
-        H (scipy.sparse): sparse parity check matrix
+    The surface code, the tensor product of a repetition code with the dual of another one.
     """
     def __init__(self, l1, l2):
         """
+        Builds the l1 x l2 surface code.
+
         PARAMETERS
             l1 (int): length of the surface code
             l2 (int): width of the surface code
@@ -30,25 +24,24 @@ class SurfaceCode(Code):
         rep2 = RepititionCode(l2).complex
         complex = rep1.otimes(rep2.dual())
         super().__init__(complex.chain(1).dimension, 1, l1, 1, complex)
-    
+
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name and parameters of the code
+        """
         return f"Surface code [[{self.n}, {self.k}, {self.d}]]"
 
 
 class SurfaceSmoothCode(Code):
     """
-    Class to define the surface code with smooth boundary conditions, a quantum error correction code.
-
-    PARAMETERS
-        n (int): number of qubits
-        k (int): number of logical qubits
-        d (int): distance of the code
-        qLevel (int): level of qubit encoding in code 
-        complex (ChainComplex): underlying chain comlpex of a CSS code
-        H (scipy.sparse): sparse parity check matrix
+    The surface code with smooth boundaries on all sides, which has no logical qubits.
     """
     def __init__(self, l1, l2):
         """
+        Builds the l1 x l2 smooth surface code as the tensor product of two repetition codes.
+
         PARAMETERS
             l1 (int): length of the surface code
             l2 (int): width of the surface code
@@ -58,24 +51,23 @@ class SurfaceSmoothCode(Code):
         complex = rep1.otimes(rep2)
         super().__init__(complex.chain(1).dimension, 0, 0, 1, complex)
 
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name and parameters of the code
+        """
         return f"Surface code [[{self.n}, {self.k}, {self.d}]] with smooth boundary conditions"
 
 
 class SurfaceRoughCode(Code):
     """
-    Class to define the surface code with rough boundary conditions, a quantum error correction code.
-
-    PARAMETERS
-        n (int): number of qubits
-        k (int): number of logical qubits
-        d (int): distance of the code
-        qLevel (int): level of qubit encoding in code 
-        complex (ChainComplex): underlying chain comlpex of a CSS code
-        H (scipy.sparse): sparse parity check matrix
+    The surface code with rough boundaries on all sides, which has no logical qubits.
     """
     def __init__(self, l1, l2):
         """
+        Builds the l1 x l2 rough surface code as the tensor product of two dual repetition codes.
+
         PARAMETERS
             l1 (int): length of the surface code
             l2 (int): width of the surface code
@@ -86,25 +78,24 @@ class SurfaceRoughCode(Code):
         rep2Dual = rep2.dual()
         complex = rep1Dual.otimes(rep2Dual)
         super().__init__(complex.chain(1).dimension, 0, 0, 1, complex)
-    
+
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name and parameters of the code
+        """
         return f"Surface code [[{self.n}, {self.k}, {self.d}]] with rough boundary conditions"
 
 
 class ToricCode(Code):
     """
-    Class to define the toric code, a quantum error correction code.
-    
-    PARAMETERS
-        n (int): number of qubits
-        k (int): number of logical qubits
-        d (int): distance of the code
-        qLevel (int): level of qubit encoding in code 
-        complex (ChainComplex): underlying chain comlpex of a CSS code
-        H (scipy.sparse): sparse parity check matrix
+    The toric code, the tensor product of two cyclic repetition codes.
     """
     def __init__(self, l1, l2):
         """
+        Builds the l1 x l2 toric code.
+
         PARAMETERS
             l1 (int): length of the toric code
             l2 (int): width of the toric code
@@ -113,24 +104,24 @@ class ToricCode(Code):
         rep2 = RepititionCyclicCode(l2).complex
         complex = rep1.otimes(rep2)
         super().__init__(complex.chain(1).dimension, 2, min(l1, l2), 1, complex)
-    
+
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name and parameters of the code
+        """
         return f"Toric code [[{self.n}, {self.k}, {self.d}]]"
 
 
-class SteaneCode(Code): 
+class SteaneCode(Code):
     """
-    Class to define the Steane code.
-
-    PARAMETERS
-        n (int): number of qubits
-        k (int): number of logical qubits
-        d (int): distance of the code
-        qLevel (int): level of qubit encoding in code 
-        complex (ChainComplex): underlying chain comlpex of a CSS code
-        H (scipy.sparse): sparse parity check matrix
+    The [[7, 1, 3]] Steane code, built from the self-dual Hamming code.
     """
     def __init__(self):
+        """
+        Builds the chain complex C_2 --H^T--> C_1 --H--> C_0 of the Hamming parity check matrix H.
+        """
         H = csr_matrix([
             [1, 0, 0, 1, 0, 1, 1],
             [0, 1, 0, 1, 1, 0, 1],
@@ -142,58 +133,51 @@ class SteaneCode(Code):
         complex = ChainComplex([C0, C1, C2], [VectorSpaceMorphismF2(C1, C0, H), VectorSpaceMorphismF2(C2, C1, H.transpose())])
         super().__init__(7, 1, 3, 1, complex)
 
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name and parameters of the code
+        """
         return f"Steane code [[{self.n}, {self.k}, {self.d}]]"
 
 
 class QuantumTensorOneChain(Code):
     """
-    Class to define a quantum code as the tensor product of another quantum code  
-    with a chain complex of lenght one. 
-
-    PARAMETERS
-        n (int): number of qubits
-        k (int): number of logical qubits
-        d (int): distance of the code
-        qLevel (int): level of qubit encoding in code 
-        complex (ChainComplex): underlying chain comlpex of a CSS code
-        H (scipy.sparse): sparse parity check matrix
+    A quantum code tensored with a chain complex of length one, with the same k and d.
     """
     def __init__(self, qCode, oChain):
         """
+        Builds the tensor product of the chain complex of qCode with oChain.
+
         PARAMETERS
             qCode (Code): quantum error correction code
-            oChain (ChainComplex): one chain chain complex
+            oChain (ChainComplex): chain complex with a single chain
         """
         prod = qCode.complex.otimes(oChain)
         super().__init__(prod.chain(1).dimension, qCode.k, qCode.d, 1, prod)
-    
+
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name and parameters of the code
+        """
         return f"Q (x) C_0 code [[{self.n}, {self.k}, {self.d}]]"
 
 
 class QTannerCode(Code):
     """
-    Class to define a quantum Tanner code from the qtanner-search database
-    (https://aleverrier.github.io/qtanner-search/best_codes/), read from the parity check matrices
-    stored in code/qtanner_data (see qtanner_fetch.py to download more).
-
-    PARAMETERS
-        n (int): number of qubits
-        k (int): number of logical qubits
-        d (int): upper bound on the distance of the code as reported by the database (found with m4ri)
-        qLevel (int): level of qubit encoding in code
-        complex (ChainComplex): underlying chain comlpex of a CSS code
-        H (scipy.sparse): sparse parity check matrix
-        codeId (str): identifier of the code in the database
-        group (str): group the code is built from
+    A quantum Tanner code of the qtanner-search database (https://aleverrier.github.io/qtanner-search/best_codes/),
+    read from the parity check matrices in code/qtanner_data (see qtanner_fetch.py to download more). Its distance
+    is the upper bound reported by the database.
     """
     dataDir = Path(__file__).parent / "qtanner_data"
 
     def __init__(self, codeId=None, track=None, n=None, k=None, d=None, group=None):
         """
-        Select the code either by codeId or by properties, e.g. QTannerCode(n=288, k=12). If several
-        stored codes match the properties, the one with the largest distance bound is taken.
+        Loads a stored code, selected by codeId or by its properties, e.g. QTannerCode(n=288, k=12). If several
+        codes match, the one with the largest distance bound is taken.
 
         PARAMETERS
             codeId (str): identifier of the code in the database, see QTannerCode.available
@@ -222,16 +206,17 @@ class QTannerCode(Code):
         self.group = info["group"]
         super().__init__(Hx.shape[1], int(info["k"]), int(info["d_ub"]), 1, complex)
 
+    # lookup in the local copy of the database
     @classmethod
     def available(cls, track=None, **filters):
         """
-        Lists the codes stored locally.
+        Lists the codes stored locally, optionally filtered.
 
         PARAMETERS
             track (str): only codes of this local code of the database
             filters: only codes whose index column (n, k, d_ub, group) equals the given value
         RETURN
-            list of dicts with keys code_id, track, group, n, k, d_ub
+            codes (list[dict]): one dict per code with the keys code_id, track, group, n, k, d_ub
         """
         with open(cls.dataDir / "index.csv", newline="") as f:
             rows = list(csv.DictReader(f))
@@ -241,6 +226,16 @@ class QTannerCode(Code):
 
     @classmethod
     def _lookup(cls, codeId, track, **filters):
+        """
+        The stored code matching codeId and the given filters with the largest distance bound.
+
+        PARAMETERS
+            codeId (str | None): identifier of the code in the database
+            track (str | None): local code of the database
+            filters: index columns to match, None values are ignored
+        RETURN
+            info (dict): the index row of the code, see available
+        """
         filters = {key: value for key, value in filters.items() if value is not None}
         if codeId is not None:
             filters["code_id"] = codeId
@@ -251,47 +246,57 @@ class QTannerCode(Code):
             raise ValueError(f"No stored qTanner code matches {filters}, see QTannerCode.available.")
         return max(matches, key=lambda r: int(r["d_ub"]))
 
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name, parameters and group of the code
+        """
         return f"qTanner code [[{self.n}, {self.k}, <={self.d}]] ({self.group})"
 
 
 class ToricCodeFamily(CodeFamily):
     """
-    Class to define a code family of Toric Codes. 
-
-	PARAMETERS
-		distances (list[int]): list of distances
-		codes (list[Code]):
+    The square toric codes at several distances.
     """
     def __init__(self, distances):
         """
-        PARAMETERS 
+        Builds the d x d toric code for every distance.
+
+        PARAMETERS
             distances (list[int]): list of distances
         """
         codes = []
         for d in distances:
             codes.append(ToricCode(d, d))
         super().__init__(codes)
-    
+
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name of the family and the parameters of its codes
+        """
         return f"Code family of Toric Code {[[(code.n, code.k, code.d)] for code in self.codes]}"
 
 
 class ColorCode(Code):
     """
-    Class to define the 2-dimensional color code with periodic boundary condition.
+    The 2-dimensional color code with periodic boundary conditions, built over the Laurent ring.
     """
     def __init__(self, xSize: int, ySize: int):
         """
+        Builds the chain complex over the Laurent ring and reduces it to vector spaces over F2.
+
         PARAMETERS
-            xSize (int): size of the color code in x direction, must be dividable by 3
-            ySize (int): size of the color code in y direction, must be dividable by 3
+            xSize (int): size of the color code in x direction, must be divisible by 3
+            ySize (int): size of the color code in y direction, must be divisible by 3
         """
         assert xSize % 3 == 0, "Size in x direction must be dividable by 3."
         assert ySize % 3 == 0, "Size in y direction must be dividable by 3."
 
         x, y = sympy.symbols('x y')
-        
+
         R = LaurentRing(2, [xSize, ySize], 1)
         R2 = LaurentRing(2, [xSize, ySize], 2)
 
@@ -308,19 +313,27 @@ class ColorCode(Code):
 
         super().__init__(cc.chain(1).dimension, cc.homology(1).dimension, min(xSize, ySize), 1, cc)
 
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name of the code
+        """
         return f"Color code"
 
 
-class GrossCode(Code): 
+class GrossCode(Code):
     """
-    Class to define the Gross code. 
+    The [[144, 12, 12]] gross code, a bivariate bicycle code built over the Laurent ring.
     """
     def __init__(self):
+        """
+        Builds the chain complex of A = x^3 + y^2 + y and B = y^3 + x^2 + x over the 12 x 6 Laurent ring.
+        """
         x, y = sympy.symbols('x y')
 
         A = x**3 + y**2 + y
-        B = y**3 + x**2 + x 
+        B = y**3 + x**2 + x
         m = int(6)
         l = int(12)
 
@@ -332,5 +345,10 @@ class GrossCode(Code):
 
         super().__init__(gc.chain(1).dimension, gc.homology(1).dimension, int(12), 1, gc)
 
+    # representation
     def __repr__(self):
+        """
+        RETURN
+            repr (str): name and parameters of the code
+        """
         return f"Gross code [[144, 12, 12]]"

@@ -9,14 +9,18 @@ from ..category.vectorspacef2 import VectorSpaceF2, VectorSpaceMorphismF2
 
 class Homotopy(Decoder):
 	"""
-	Class to define a decoder based on homotopy condition in degree one. 
-
-	PARAMETERS
-		homotopySection (HomotopySectionRetraction/ SpecialDeformationRetract):
-		qLevel (int): qLevel of qubit/error encoding, syndromes are assumend to correpsond to qLevel-1
-		decoder (Decoder): decoder
+	Decoder of A via a decoder of B and a homotopy section A -f-> B -g-> A, using the homotopy condition in degree one:
+	correction = g(D(f(syndrome))) - h(syndrome).
 	"""
 	def __init__(self, homotopySection, qLevel, decoder):
+		"""
+		Stores the decoder and precomputes f0, g1 and h0, which do not depend on the syndromes.
+
+		PARAMETERS
+			homotopySection (HomotopySectionRetraction | SpecialDeformationRetract): the homotopy section A -> B -> A
+			qLevel (int): level of the qubits, the syndromes live at qLevel - 1
+			decoder (Decoder): decoder of B
+		"""
 		self.decoder = decoder
 		self.qLevel = qLevel
 		self.homotopySection = homotopySection
@@ -26,12 +30,13 @@ class Homotopy(Decoder):
 		self._g1 = csr_matrix(homotopySection.retraction.morphism(qLevel).morphism)
 		self._h0 = csr_matrix(homotopySection._homotopy_map(qLevel - 1).morphism)
 
+	# decoding
 	def decode(self, syndromes):
 		"""
-		A decodding function that returns a correction based on a syndrome.
+		Decodes a batch of syndromes of A by decoding their images in B and mapping the corrections back.
 
 		PARAMETERS
-			syndromes (csr_matrix): shape (batch size, number of qubits)
+			syndromes (csr_matrix): shape (batch size, size of a syndrome)
 		RETURN
 			corrections (csr_matrix): corrections, shape (batch size, number of qubits)
 		"""
@@ -47,18 +52,21 @@ class Homotopy(Decoder):
 		return decOutputMod2
 
 
-class DirectSum(Decoder): 
+class DirectSum(Decoder):
 	"""
-	Class to define a decoder for the direct sum of quantum codes. A -f-> B -g-> A with B^i = (+)_r B^i_r
-	and f = (+)_r f_r and g = sum_r g_r. 
-
-	PARAMETERS
-		homtopySection (HomotopySection): (A, B, projection, inclusion, homotopy), A -projection=f-> B -inclusion=g-> A 
-		qLevel (int): level of qubit encoding
-		decoders list[Decoder]: decoder[r] = D^{B_r}: B^{qLevel-1}_r -> B^{qLevel}_r
-		projections (Morphism): of chain complexes [g1, ..., gn] with (+)_r g^i_r = projection[i]
+	Decoder for a homotopy section A -f-> B -g-> A into a direct sum B = (+)_r B_r, decoding every summand B_r with its
+	own decoder, with f = (+)_r f_r and g = sum_r g_r.
 	"""
 	def __init__(self, homotopySection, qLevel, decoders, projections):
+		"""
+		Stores the decoders and precomputes the projections f_r, g1 and h0, which do not depend on the syndromes.
+
+		PARAMETERS
+			homotopySection (HomotopySectionRetraction): A -f-> B -g-> A
+			qLevel (int): level of the qubits
+			decoders (list[Decoder]): decoders[r] decodes the summand B_r
+			projections (list[ChainMorphism]): projections[r] = f_r: A -> B_r
+		"""
 		self.decoders = decoders
 		self.qLevel = qLevel
 		self.homotopySection = homotopySection
@@ -72,18 +80,23 @@ class DirectSum(Decoder):
 
 	def _project(self, projection):
 		"""
-		Extracts the degree-(qLevel-1) sparse matrix of a projection. Projections are ChainMorphisms
-		by default (.morphism is a method taking a degree); overridden by subclasses whose
-		projections are already single-degree morphisms (.morphism is a property).
+		The sparse matrix of a projection in degree qLevel - 1, overridden by subclasses whose projections are single
+		morphisms instead of chain morphisms.
+
+		PARAMETERS
+			projection (ChainMorphism): f_r
+		RETURN
+			f0 (csr_matrix): f_r in degree qLevel - 1
 		"""
 		return csr_matrix(projection.morphism(self.qLevel - 1).morphism)
 
+	# decoding
 	def decode(self, syndromes):
 		"""
-		A decodding function that returns a correction based on a syndrome.
+		Decodes a batch of syndromes summand by summand and maps the stacked corrections back.
 
 		PARAMETERS
-			syndromes (csr_matrix): shape (batch size, number of qubits)
+			syndromes (csr_matrix): shape (batch size, size of a syndrome)
 		RETURN
 			corrections (csr_matrix): corrections, shape (batch size, number of qubits)
 		"""
@@ -100,34 +113,28 @@ class DirectSum(Decoder):
 		decOutputMod2 = (self._g1 @ corrections.T - self._h0 @ syndromes.T).T
 		decOutputMod2.data %= 2
 
-		return decOutputMod2	
+		return decOutputMod2
 
 
 class DirectSumOtimes(Decoder):
 	"""
-	Variant of DirectSum for a homotopySection built as (homEquivA.otimes(homEquivOther)),
-	where homEquivA is itself already a combination of several colors (e.g. blue/green) via a plain
-	oplus.
-
-	ChainComplex.otimes((+)_j targets[j], otherChain) builds its degree-`qLevel` chain by grouping
-	blocks by the *otherChain* degree `i` first, and only within each `i` by color `j` - i.e.
-	TC (x) R (+) TC (x) R (+) ... in "which R-degree" order. A plain concatenation of the per-color
-	tensor products targets[j].otimes(otherChain), e.g. via scipy.sparse.hstack (as DirectSum
-	does), instead groups by color `j` first and `i` within each color - i.e.
-	(TC (+) TC (+) ...) (x) R in "which color" order. These are the same set of blocks in different
-	order, not the same map, so homotopySection.retraction (built in the first grouping) cannot be
-	fed corrections stacked in the second grouping without reordering them first.
-
-	PARAMETERS
-		homtopySection (HomotopySection): built via (combined color homotopy).otimes(otherHom)
-		qLevel (int):
-		decoders (list[Decoder]):
-		projections (list[Morphism]):
-		targets (list[ChainComplex]): the per-color target complexes (e.g. [tcBlue, tcGreen])
-			before tensoring, in the same order as decoders/projections
-		otherChain (ChainComplex): the tensor factor combined in via otimes (e.g. a repetition chain)
+	DirectSum for a homotopy section ((+)_j homEquiv_j) (x) otherHom, e.g. several colours tensored with a repetition
+	chain. The tensor product orders its blocks by the degree of otherChain first and the colour second, while stacking
+	the per-colour corrections orders them by colour first, so the corrections are permuted before mapping them back.
 	"""
 	def __init__(self, homotopySection, qLevel, decoders, projections, targets, otherChain):
+		"""
+		Stores the decoders, builds the permutation of the corrections and precomputes f_r, g1 and h0.
+
+		PARAMETERS
+			homotopySection (HomotopySectionRetraction): built as (combined colour homotopy).otimes(otherHom)
+			qLevel (int): level of the qubits
+			decoders (list[Decoder]): decoders[j] decodes colour j
+			projections (list[ChainMorphism]): projections[j] onto colour j
+			targets (list[ChainComplex]): target complex per colour (e.g. [tcBlue, tcGreen]) before tensoring, in the
+				order of decoders
+			otherChain (ChainComplex): the other tensor factor (e.g. a repetition chain)
+		"""
 		self.decoders = decoders
 		self.qLevel = qLevel
 		self.homotopySection = homotopySection
@@ -139,11 +146,18 @@ class DirectSumOtimes(Decoder):
 		self._g1 = csr_matrix(homotopySection.retraction.morphism(qLevel).morphism)
 		self._h0 = csr_matrix(homotopySection._homotopy_map(qLevel - 1).morphism)
 
+	# permutation from colour-first to degree-first order of the corrections
 	@staticmethod
 	def _otimes_blocks(selfDegree, otherDegree, k):
 		"""
-		Same block-index rule as ChainComplex.otimes/_block_morphism: which degrees `i` of the first
-		tensor factor contribute to total degree k, given the second factor has `otherDegree` chains.
+		The degrees i of the first tensor factor contributing to total degree k, as in ChainComplex.otimes.
+
+		PARAMETERS
+			selfDegree (int): number of chains of the first factor
+			otherDegree (int): number of chains of the second factor
+			k (int): total degree
+		RETURN
+			degrees (list[int]): the degrees i in ascending order
 		"""
 		lo, hi = max(0, k - otherDegree + 1), min(selfDegree - 1, k)
 		return list(range(lo, hi + 1)) if lo <= hi else []
@@ -151,23 +165,24 @@ class DirectSumOtimes(Decoder):
 	@classmethod
 	def _correction_permutation(cls, targets, otherChain, degree):
 		"""
-		Permutation matrix P such that P @ hstack([...]) reorders the color-first concatenation of
-		the per-color corrections into the otherChain-degree-first ordering that
-		homotopySection.retraction expects (see class docstring).
+		Permutation matrix P reordering the colour-first stacked corrections into the degree-first order that
+		homotopySection.retraction expects.
 
 		PARAMETERS
-			targets (list[ChainComplex]): the per-summand target complexes, all sharing the same
-				number of chain degrees
-			otherChain (ChainComplex): the tensor factor combined in via otimes
-			degree (int): total degree at which to build the permutation
-		RETURNS
-			permutation (scipy.sparse.csr_matrix)
+			targets (list[ChainComplex]): target complex per colour, all with the same number of chains
+			otherChain (ChainComplex): the other tensor factor
+			degree (int): total degree of the corrections
+		RETURN
+			permutation (csr_matrix): P
 		"""
 		selfDegree = len(targets[0].chains)
 		otherDegree = len(otherChain.chains)
 		iBlocks = cls._otimes_blocks(selfDegree, otherDegree, degree)
 
 		def size(i, j):
+			"""
+			Dimension of the block of degree i of colour j.
+			"""
 			return targets[j].chain(i).dimension * otherChain.chain(degree - i).dimension
 
 		colorFirst = []
@@ -194,14 +209,13 @@ class DirectSumOtimes(Decoder):
 			cols.extend(range(cStart, cStart + s))
 		return coo_matrix((np.ones(n), (rows, cols)), shape=(n, n)).tocsr()
 
+	# decoding
 	def decode(self, syndromes):
 		"""
-		Same as DirectSum.decode, but reorders the stacked per-color corrections into the
-		otherChain-degree-first ordering that homotopySection.retraction expects before lifting them
-		back through g1.
+		Decodes a batch of syndromes as DirectSum.decode, but permutes the stacked corrections before mapping them back.
 
 		PARAMETERS
-			syndromes (csr_matrix): shape (batch size, number of qubits)
+			syndromes (csr_matrix): shape (batch size, size of a syndrome)
 		RETURN
 			corrections (csr_matrix): corrections, shape (batch size, number of qubits)
 		"""
@@ -225,28 +239,19 @@ class DirectSumOtimes(Decoder):
 
 class TensorF2(Decoder):
 	"""
-    Class to define a decoder for the direct sum of quantum codes:
-		1) F2^m (x) Q -> (+)_k Q
-		2) Q (x) F2^m -> (+)_k Q
-
-	Since F2^m has trivial differential, syndromes/corrections of F2^m (x) Q (or Q (x) F2^m) split
-	into m independent copies of Q's own syndrome/correction spaces, one per standard basis vector
-	of F2^m; each copy is decoded independently by `decoder` and the results are recombined.
-
-    PARAMETERS
-		qLevel (int): level of qubit encoding
-        decoder (Decoder): decoder on Q
-		projections (list[csr_matrix]): projections[i] extracts the i-th Q-syndrome block, shape
-			(dim Q_{qLevel-1}, m * dim Q_{qLevel-1})
-		inclusions (list[csr_matrix]): inclusions[i] embeds the i-th Q-correction block back into
-			the full space, shape (m * dim Q_qLevel, dim Q_qLevel)
-    """
+	Decoder of F2^m (x) Q or Q (x) F2^m. Since F2^m has zero differential, this splits into m independent copies of Q,
+	each decoded by the decoder of Q.
+	"""
 	def __init__(self, m, Q, qLevel, decoder, factor):
 		"""
-        PARAMETERS
-			m (int): dimension
-			Q (ChainComplex): error correctino code
-			factor (int): integer indicating 1 for first factor or 2 for secdong factor
+		Builds the projections onto the m syndrome blocks and the inclusions of the m correction blocks.
+
+		PARAMETERS
+			m (int): dimension of F2^m
+			Q (ChainComplex): chain complex of the code
+			qLevel (int): level of the qubits
+			decoder (Decoder): decoder of Q
+			factor (int): 1 if F2^m is the first tensor factor, 2 if it is the second
 		"""
 		self.qLevel = qLevel
 		self.decoder = decoder
@@ -267,12 +272,13 @@ class TensorF2(Decoder):
 		else:
 			raise ValueError(f'factor expected to be either integer 1 or 2, got {factor}.')
 
+	# decoding
 	def decode(self, syndromes):
 		"""
-		A decodding function that returns a correction based on a syndrome.
+		Decodes a batch of syndromes block by block and sums the included corrections.
 
 		PARAMETERS
-			syndromes (csr_matrix): shape (batch size, number of qubits)
+			syndromes (csr_matrix): shape (batch size, size of a syndrome)
 		RETURN
 			corrections (csr_matrix): corrections, shape (batch size, number of qubits)
 		"""
@@ -292,22 +298,20 @@ class TensorF2(Decoder):
 		return correction
 
 
-class FullRank(Decoder): 
+class FullRank(Decoder):
 	"""
-	Class to define a decoder for tensor product of quantum and classical code. The classical code has parity-check matrix of full rank.
-	
-	PARAMETERS
-		homotopySection (HomotopySectionRetraction): homotopy section A -> B -> A with A = Q (x) C
-		C (ChainComplex): classical code
-		Q (ChainComplex): quantum Code
-		qLevel (int): level of qubit encoding
-		self.inclusion: inclusion: H0(Q)(x)C_1 ->  H1(Q)(x)C_0 (+) H0(Q)(x)C_1 
-		decoder: decoder H0(Q) (x) C_0 -> H0(Q) (x) C_1
- 	RETURNS 
+	Decoder of the tensor product Q (x) C of a quantum code with a classical code C whose parity check matrix has full
+	rank, via the homotopy section to H(Q) (x) C.
 	"""
 	def __init__(self, homotopySection: HomotopySectionRetraction, C: ChainComplex, Q: ChainComplex, qLevel: int, decoder: Decoder):
 		"""
+		Precomputes f0, g1 and h0, the inclusion H(Q)_{qLevel-1} (x) C_qLevel -> B_qLevel and the TensorF2 decoder.
+
 		PARAMETERS
+			homotopySection (HomotopySectionRetraction): homotopy section A -> B -> A with A = Q (x) C
+			C (ChainComplex): classical code
+			Q (ChainComplex): quantum code
+			qLevel (int): level of the qubits
 			decoder (Decoder): decoder of the classical code C
 		"""
 		self.homotopySection = homotopySection
@@ -336,12 +340,13 @@ class FullRank(Decoder):
 
 		self.decoder = TensorF2(HQ.chain(qLevel-1).dimension, C, qLevel, decoder, 1)
 
+	# decoding
 	def decode(self, syndromes):
 		"""
-		A decodding function that returns a correction based on a syndrome.
+		Decodes a batch of syndromes in H(Q) (x) C and maps the included corrections back.
 
 		PARAMETERS
-			syndromes (csr_matrix): shape (batch size, number of qubits)
+			syndromes (csr_matrix): shape (batch size, size of a syndrome)
 		RETURN
 			corrections (csr_matrix): corrections, shape (batch size, number of qubits)
 		"""
@@ -355,5 +360,3 @@ class FullRank(Decoder):
 		decOutputMod2.data %= 2
 
 		return decOutputMod2
-
-

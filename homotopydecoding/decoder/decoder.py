@@ -1,16 +1,16 @@
 class Decoder():
 	"""
-	Class to ensure access to a decoder function.
+	Base class of all decoders, guaranteeing a decode function.
 	"""
 	def __init__(self):
 		"""
 		Nothing to initiate.
 		"""
 
+	# decoding
 	def decode(self, syndromes):
 		"""
-		If the self.decoder function of the actual base class is called, raise an error that the decoder
-		is not yet implemented.
+		Decodes a batch of syndromes, raises an error since the base class implements no decoder.
 
 		PARAMETERS
 			syndromes (csr_matrix): a batch of syndromes, shape (size of the batch, size of a single syndrome)

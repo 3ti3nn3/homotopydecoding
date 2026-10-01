@@ -19,27 +19,29 @@ from ldpc.mod2 import inverse
 from .decoder import Decoder
 
 
-def _bitmask(indices):
-	"""
-	Packs an iterable of bit indices into a single int, bit i set iff i is in indices.
-	"""
-	mask = 0
-	for i in indices:
-		mask |= 1 << int(i)
-	return mask
+# syndrome -> minimum-weight correction of the [7, 4, 3] Hamming code, used by HammingLookUp
+_HAMMING_TABLE = {
+	(0, 0, 0): np.array([0, 0, 0, 0, 0, 0, 0], dtype=np.uint8),
+	(1, 0, 0): np.array([1, 0, 0, 0, 0, 0, 0], dtype=np.uint8),
+	(0, 1, 0): np.array([0, 1, 0, 0, 0, 0, 0], dtype=np.uint8),
+	(1, 1, 0): np.array([0, 0, 0, 1, 0, 0, 0], dtype=np.uint8),
+	(0, 0, 1): np.array([0, 0, 1, 0, 0, 0, 0], dtype=np.uint8),
+	(1, 0, 1): np.array([0, 0, 0, 0, 0, 1, 0], dtype=np.uint8),
+	(0, 1, 1): np.array([0, 0, 0, 0, 1, 0, 0], dtype=np.uint8),
+	(1, 1, 1): np.array([0, 0, 0, 0, 0, 0, 1], dtype=np.uint8),
+}
 
 
 class MatrixInversion():
 	"""
-	A base decoder for Frontier decoding.
-
-	PARAMETERS
-		decoder (csr_matrix): right inverse of pcm
+	Decoder applying a fixed right inverse of the parity check matrix, used as a base decoder for Frontier decoding.
 	"""
 	def __init__(self, pcm):
 		"""
+		Computes a right inverse R of pcm, i.e. pcm @ R = id mod 2, and checks it.
+
 		PARAMETERS
-			pcm (np.ndarra/csr_matrix): parity check matrix to be inverted such pcm & R = id
+			pcm (np.ndarray | csr_matrix): parity check matrix of full row rank
 		"""
 		pcm = toolbox.mod2_sparse(csr_matrix(pcm))
 		# ldpc.mod2.inverse only solves the full-column-rank (tall) case, giving a left inverse of
@@ -49,6 +51,7 @@ class MatrixInversion():
 		product = toolbox.mod2_sparse(pcm @ self.decoder)
 		assert np.all(product.toarray() == np.eye(pcm.shape[0])), "Not a valid right inverse."
 
+	# decoding
 	def decode(self, syndromes):
 		"""
 		Decodes a batch of syndromes by applying the precomputed right inverse of pcm.
@@ -63,13 +66,12 @@ class MatrixInversion():
 
 class MWPM(Decoder):
 	"""
-	Class to define minimal weight perfect matching decoding.
-
-	PARAMETERS
-		matching (pymatching.Matching): MWPM model to decode from
+	Minimum weight perfect matching decoder, based on pymatching.
 	"""
 	def __init__(self, pcm, probability):
 		"""
+		Builds the matching graph of pcm with the log-likelihood weight of probability on every edge.
+
 		PARAMETERS
 			pcm (csr_matrix): parity check matrix of the code
 			probability (float): error probability of every edge, needed to reweight the graph to translate
@@ -79,9 +81,10 @@ class MWPM(Decoder):
 		pcmSparse = csr_matrix(pcm)
 		self.matching = pymatching.Matching.from_check_matrix(pcmSparse, weights=weights)
 
+	# decoding
 	def decode(self, syndromes):
 		"""
-		Decodes a batch of syndrome based on pymatching's implementation of minimial weight perfect matching.
+		Decodes a batch of syndromes with pymatching's minimum weight perfect matching.
 
 		PARAMETERS
 			syndromes (csr_matrix): a batch of syndromes, shape (batch size, single syndrome size)
@@ -96,17 +99,14 @@ class MWPM(Decoder):
 
 class Tesseract(Decoder):
 	"""
-	Class to define Tesseract decoder.
-
-	Builds a stim.DetectorErrorModel where detector D{i} is check row i of pcm and
-	logical observable L{j} is qubit/error column j, so the compiled decoder's flipped-observable
-	output is directly a correction in qubit space -- matching DecoderMWPM's convention.
-
-	PARAMETERS
-		decoder (tesseract_decoder.tesseract.TesseractDecoder): compiled Tesseract decoder
+	The Tesseract decoder, run on a detector error model with one detector per check and one observable per qubit.
+	Its flipped observables are therefore directly a correction in qubit space, as for MWPM.
 	"""
 	def __init__(self, pcm, probability, **tesseractConfigKwargs):
 		"""
+		Builds the stim.DetectorErrorModel of pcm (detector D{i} is check i, observable L{j} is qubit j) and compiles
+		the decoder.
+
 		PARAMETERS
 			pcm (csr_matrix): parity check matrix of the code
 			probability (float): error probability of every qubit/error mechanism (column),
@@ -133,6 +133,7 @@ class Tesseract(Decoder):
 		config = tesseract.TesseractConfig(dem=dem, **tesseractConfigKwargs)
 		self.decoder = config.compile_decoder()
 
+	# decoding
 	def decode(self, syndromes):
 		"""
 		Decodes a batch of syndromes using the Tesseract decoder.
@@ -214,8 +215,8 @@ class Tesseract(Decoder):
 # 					OutcomeTransition(probability=1 - probability, detector_mask=0, logical_mask=0),
 # 					OutcomeTransition(
 # 						probability=probability,
-# 						detector_mask=_bitmask(detectorsByColumn[j]),
-# 						logical_mask=_bitmask(logicalsByColumn[j]),
+# 						detector_mask=toolbox.bitmask(detectorsByColumn[j]),
+# 						logical_mask=toolbox.bitmask(logicalsByColumn[j]),
 # 					),
 # 				),
 # 			)
@@ -252,7 +253,7 @@ class Tesseract(Decoder):
 # 		syndromesDense = syndromes.toarray().astype(np.uint8)
 # 		patchRows = np.zeros((syndromes.shape[0], k), dtype=np.uint8)
 # 		for row in range(syndromes.shape[0]):
-# 			syndromeInt = _bitmask(np.flatnonzero(syndromesDense[row]))
+# 			syndromeInt = toolbox.bitmask(np.flatnonzero(syndromesDense[row]))
 # 			result = decode_frontier(self.model, syndromeInt, K=self.K, Delta=self.Delta, **self.frontierDecodeKwargs)
 # 			if result.logical_hat is not None:
 # 				target = np.array([(result.logical_hat >> i) & 1 for i in range(k)], dtype=np.uint8)
@@ -264,13 +265,12 @@ class Tesseract(Decoder):
 
 class BP(Decoder):
 	"""
-	Class to define belief propagation decoding.
-
-	PARAMETERS
-		decoder (ldpc.bp_decoder.BpDecoder): compiled BP decoder
+	Belief propagation decoder, based on ldpc's BpDecoder.
 	"""
 	def __init__(self, pcm, probability, max_iter=25, ms_scaling_factor=0.9, schedule='parallel', bp_method='minimum_sum'):
 		"""
+		Compiles the BP decoder of pcm.
+
 		PARAMETERS
 			pcm (csr_matrix): parity check matrix of the code
 			probability (float): error probability of every qubit/error mechanism (column), used
@@ -289,10 +289,10 @@ class BP(Decoder):
 			bp_method=bp_method
 		)
 
+	# decoding
 	def decode(self, syndromes):
 		"""
-		Decodes a batch of syndromes. BpDecoder.decode only accepts a single dense 1D vector at a
-		time (no native batching), so each shot is decoded individually.
+		Decodes a batch of syndromes shot by shot, since BpDecoder has no batch decoding.
 
 		PARAMETERS
 			syndromes (csr_matrix): a batch of syndromes, shape (batch size, single syndrome size)
@@ -308,12 +308,21 @@ class BP(Decoder):
 
 class BPOSD(Decoder):
 	"""
-	Class to define belief propagationn decoding with OSD.
-
-	PARAMETERS
-		decoder (ldpc.bposd_decoder.BpOsdDecoder): compiled BP-OSD decoder
+	Belief propagation decoder with ordered statistics decoding, based on ldpc's BpOsdDecoder.
 	"""
 	def __init__(self, pcm, probability, bp_method='minimum_sum', ms_scaling_factor=1, max_iter=200, osd_method='OSD_CS', osd_order=0):
+		"""
+		Compiles the BP-OSD decoder of pcm.
+
+		PARAMETERS
+			pcm (csr_matrix): parity check matrix of the code
+			probability (float): error probability of every qubit/error mechanism (column)
+			bp_method (str): BP method, e.g. 'minimum_sum'
+			ms_scaling_factor (float): minimum-sum scaling factor
+			max_iter (int): maximum number of BP iterations
+			osd_method (str): OSD method, e.g. 'OSD_CS'
+			osd_order (int): OSD order
+		"""
 		self.decoder = BpOsdDecoder(
 			pcm,
 			error_rate=probability,
@@ -324,10 +333,10 @@ class BPOSD(Decoder):
 			osd_order=osd_order
 		)
 
+	# decoding
 	def decode(self, syndromes):
 		"""
-		Decodes a batch of syndromes. BpDecoder.decode only accepts a single dense 1D vector at a
-		time (no native batching), so each shot is decoded individually.
+		Decodes a batch of syndromes shot by shot, since BpOsdDecoder has no batch decoding.
 
 		PARAMETERS
 			syndromes (csr_matrix): a batch of syndromes, shape (batch size, single syndrome size)
@@ -343,15 +352,14 @@ class BPOSD(Decoder):
 
 class BPRelay(Decoder):
 	"""
-	Class to define the Relay-BP decoder (github.com/trmue/relay; Müller et al., "Improved Belief
-	Propagation Is Sufficient for Real-Time Decoding of Quantum Memory", arXiv:2506.01779).
-
-	PARAMETERS
-		decoder (relay_bp.RelayDecoderF64): compiled Relay-BP decoder
+	The Relay-BP decoder (github.com/trmue/relay; Müller et al., "Improved Belief Propagation Is Sufficient for
+	Real-Time Decoding of Quantum Memory", arXiv:2506.01779).
 	"""
 	def __init__(self, pcm, probability, gamma0=0.1, pre_iter=80, num_sets=300, set_max_iter=60,
 			gamma_dist_interval=None, stop_nconv=1, alpha=None):
 		"""
+		Compiles the Relay-BP decoder of pcm with a uniform prior probability on every error variable.
+
 		PARAMETERS
 			pcm (csr_matrix): parity check matrix of the code
 			probability (float): error probability of every qubit/error mechanism (column), used
@@ -386,6 +394,7 @@ class BPRelay(Decoder):
 			**relayKwargs,
 		)
 
+	# decoding
 	def decode(self, syndromes):
 		"""
 		Decodes a batch of syndromes using the Relay-BP decoder's native batch API.
@@ -401,36 +410,21 @@ class BPRelay(Decoder):
 		return np.asarray(self.decoder.decode_batch(syndromes))
 
 
-_HAMMING_TABLE = {
-	(0, 0, 0): np.array([0, 0, 0, 0, 0, 0, 0], dtype=np.uint8),
-	(1, 0, 0): np.array([1, 0, 0, 0, 0, 0, 0], dtype=np.uint8),
-	(0, 1, 0): np.array([0, 1, 0, 0, 0, 0, 0], dtype=np.uint8),
-	(1, 1, 0): np.array([0, 0, 0, 1, 0, 0, 0], dtype=np.uint8),
-	(0, 0, 1): np.array([0, 0, 1, 0, 0, 0, 0], dtype=np.uint8),
-	(1, 0, 1): np.array([0, 0, 0, 0, 0, 1, 0], dtype=np.uint8),
-	(0, 1, 1): np.array([0, 0, 0, 0, 1, 0, 0], dtype=np.uint8),
-	(1, 1, 1): np.array([0, 0, 0, 0, 0, 0, 1], dtype=np.uint8),
-}
-
-
 class HammingLookUp(Decoder):
 	"""
-	Class to define a syndrome lookup-table decoder for the Hamming code specifically. The
-	syndrome -> minimum-weight correction table (_HAMMING_TABLE) is hardcoded, not rebuilt on
-	every use.
-
-	PARAMETERS
-		table (dict[tuple, np.ndarray]): syndrome (as a plain tuple of 0/1 check outcomes) ->
-			minimum-weight correction reproducing that syndrome
-		numBits (int): number of bits (dimension of a correction), 7 for the Hamming code
+	Lookup table decoder of the Hamming code, using the hardcoded table _HAMMING_TABLE.
 	"""
 	def __init__(self):
+		"""
+		Stores the table (syndrome tuple -> minimum-weight correction) and the number of bits, 7.
+		"""
 		self.table = _HAMMING_TABLE
 		self.numBits = 7
 
+	# decoding
 	def decode(self, syndromes):
 		"""
-		Decodes a batch of syndromes by table lookup.
+		Decodes a batch of syndromes by table lookup, unknown syndromes get no correction.
 
 		PARAMETERS
 			syndromes (csr_matrix): a batch of syndromes, shape (batch size, single syndrome size)
@@ -449,7 +443,6 @@ class HammingLookUp(Decoder):
 
 class SteaneLookUp(HammingLookUp):
 	"""
-	Class to define a syndrome lookup-table for the Stean code. Delegating decoding the the classical
-	lookup-table Hamming decoder.
+	Lookup table decoder of the Steane code, delegating to the Hamming decoder since both checks are Hamming checks.
 	"""
 	pass

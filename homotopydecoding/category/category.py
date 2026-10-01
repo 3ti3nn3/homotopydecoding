@@ -3,123 +3,253 @@ from __future__ import annotations
 
 class Object():
     """
-    Class to define an object.
+    Abstract object of a category, implemented by e.g. VectorSpaceF2, LaurentRing and ChainComplex.
     """
     def __init__(self):
+        """
+        Not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
     @classmethod
     def identity(cls):
+        """
+        The unit object, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
     @classmethod
     def zero(cls):
+        """
+        The zero object, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
     @property
     def object(self) -> Object:
+        """
+        The underlying data, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
     def _check_structure(self):
+        """
+        Checks the consistency of the data, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
-    def is_zero(self) -> bool:
-        raise ValueError("Not implemented.")
-
+    # direct sums
     def oplus(self, other: Object) -> Object:
+        """
+        Direct sum with other, not implemented in the abstract class.
+
+        PARAMETERS
+            other (Object): the second summand
+        RETURN
+            sum (Object): self (+) other
+        """
         raise ValueError("Not implemented.")
 
     @staticmethod
     def fold_oplus(blocks: list[Object]) -> Object:
+        """
+        Direct sum of a list of objects, from left to right.
+
+        PARAMETERS
+            blocks (list[Object]): the summands, at least one
+        RETURN
+            sum (Object): blocks[0] (+) blocks[1] (+) ...
+        """
         total = blocks[0]
         for block in blocks[1:]:
             total = total.oplus(block)
         return total
 
+    # tensor products
     def otimes(self, other: Object) -> Object:
+        """
+        Tensor product with other, not implemented in the abstract class.
+
+        PARAMETERS
+            other (Object): the second factor
+        RETURN
+            product (Object): self (x) other
+        """
         raise ValueError("Not implemented.")
 
     @staticmethod
     def fold_otimes(blocks: list[Object]) -> Object:
+        """
+        Tensor product of a list of objects, from left to right.
+
+        PARAMETERS
+            blocks (list[Object]): the factors, at least one
+        RETURN
+            product (Object): blocks[0] (x) blocks[1] (x) ...
+        """
         total = blocks[0]
         for block in blocks[1:]:
             total = total.otimes(block)
         return total
 
+    # comparison and duality
+    def is_zero(self) -> bool:
+        """
+        Whether this is the zero object, not implemented in the abstract class.
+        """
+        raise ValueError("Not implemented.")
+
     def compare(self, other: Object) -> bool:
+        """
+        Whether self and other are equal, not implemented in the abstract class.
+
+        PARAMETERS
+            other (Object): the object to compare with
+        RETURN
+            equal (bool): True if they agree
+        """
         raise ValueError("Not implemented.")
 
     def dual(self) -> Object:
+        """
+        The dual object, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
 
 class Morphism():
     """
-    Class to define a morphism.
+    Abstract morphism source -> target of a category. The block constructions (injections, projections, block
+    morphisms) are built generically from identity, zero, oplus, plus and times.
     """
+    # whether equalities of morphisms can be checked, False e.g. for purely symbolic morphisms
     verifiable = True
 
     def __init__(self, source: Object, target: Object, morphism):
+        """
+        Not implemented in the abstract class.
+
+        PARAMETERS
+            source (Object): the source
+            target (Object): the target
+            morphism: the underlying data, e.g. a matrix
+        """
         raise ValueError("Not implemented.")
 
     @classmethod
     def identity(cls, sourcetarget: Object) -> Morphism:
+        """
+        The identity of an object, not implemented in the abstract class.
+
+        PARAMETERS
+            sourcetarget (Object): source and target
+        RETURN
+            identity (Morphism): id
+        """
         raise ValueError("Not implemented.")
 
     @classmethod
     def zero(cls, source=None, target=None) -> Morphism:
+        """
+        The zero morphism source -> target, not implemented in the abstract class.
+
+        PARAMETERS
+            source (Object | None): the source, the zero object if None
+            target (Object | None): the target, the zero object if None
+        RETURN
+            zero (Morphism): 0
+        """
         raise ValueError("Not implemented.")
 
     @property
     def morphism(self):
+        """
+        The underlying data, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
     def _check_structure(self):
+        """
+        Checks the consistency of the data, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
     def kind(self):
+        """
+        The kind of the morphism, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
+    # arithmetic
     def plus(self, other: Morphism) -> Morphism:
+        """
+        Sum with other, not implemented in the abstract class.
+
+        PARAMETERS
+            other (Morphism): morphism with the same source and target
+        RETURN
+            sum (Morphism): self + other
+        """
         raise ValueError("Not implemented.")
 
     def minus(self, other: Morphism) -> Morphism:
+        """
+        Difference with other, not implemented in the abstract class.
+
+        PARAMETERS
+            other (Morphism): morphism with the same source and target
+        RETURN
+            difference (Morphism): self - other
+        """
         raise ValueError("Not implemented.")
 
     def times(self, other: Morphism) -> Morphism:
+        """
+        Composition with other, applied first, not implemented in the abstract class.
+
+        PARAMETERS
+            other (Morphism): morphism whose target is the source of self
+        RETURN
+            composition (Morphism): self . other
+        """
         raise ValueError("Not implemented.")
 
+    # direct sums and block morphisms
     def oplus(self, other: Morphism) -> Morphism:
+        """
+        Direct sum with other, not implemented in the abstract class.
+
+        PARAMETERS
+            other (Morphism): the second summand
+        RETURN
+            sum (Morphism): self (+) other
+        """
         raise ValueError("Not implemented.")
 
     @staticmethod
     def fold_oplus(pieces: list[Morphism]) -> Morphism:
         """
-        Reduces a list of morphisms to their pairwise oplus, mirroring Object.fold_oplus.
+        Direct sum of a list of morphisms, from left to right, mirroring Object.fold_oplus.
+
+        PARAMETERS
+            pieces (list[Morphism]): the summands, at least one
+        RETURN
+            sum (Morphism): pieces[0] (+) pieces[1] (+) ...
         """
         total = pieces[0]
         for piece in pieces[1:]:
             total = total.oplus(piece)
         return total
 
-    def otimes(self, other: Morphism) -> Morphism:
-        raise ValueError("Not implemented.")
-
-    @staticmethod
-    def fold_otimes(pieces: list[Morphism]) -> Morphism:
-        """
-        Reduces a list of morphisms to their pairwise otimes, mirroring Object.fold_otimes.
-        """
-        total = pieces[0]
-        for piece in pieces[1:]:
-            total = total.otimes(piece)
-        return total
-
     @classmethod
     def _injections(cls, blocks: list[Object]) -> list[Morphism]:
         """
-        Injections iota_i: blocks[i] -> oplus(blocks), one per block. Built purely from
-        identity/zero/oplus.
+        The injections iota_i: blocks[i] -> oplus(blocks), built from identity, zero and oplus.
+
+        PARAMETERS
+            blocks (list[Object]): the summands
+        RETURN
+            injections (list[Morphism]): one per summand
         """
         injections = []
         for index in range(len(blocks)):
@@ -133,7 +263,12 @@ class Morphism():
     @classmethod
     def _projections(cls, blocks: list[Object]) -> list[Morphism]:
         """
-        Projections pi_i: oplus(blocks) -> blocks[i], the mirror construction of _injections.
+        The projections pi_i: oplus(blocks) -> blocks[i], mirroring _injections.
+
+        PARAMETERS
+            blocks (list[Object]): the summands
+        RETURN
+            projections (list[Morphism]): one per summand
         """
         projections = []
         for index in range(len(blocks)):
@@ -147,9 +282,14 @@ class Morphism():
     @classmethod
     def _block_morphism(cls, sourceBlocks: list[Object], targetBlocks: list[Object], entries: dict) -> Morphism:
         """
-        Builds oplus(sourceBlocks) -> oplus(targetBlocks) from a sparse {(i, j): Morphism} dict of
-        block entries, block (i, j): sourceBlocks[j] -> targetBlocks[i]; missing entries are the
-        zero block.
+        The morphism oplus(sourceBlocks) -> oplus(targetBlocks) with the given blocks, as sum of iota_i . entry . pi_j.
+
+        PARAMETERS
+            sourceBlocks (list[Object]): the summands of the source
+            targetBlocks (list[Object]): the summands of the target
+            entries (dict): {(i, j): sourceBlocks[j] -> targetBlocks[i]}, missing entries are zero
+        RETURN
+            block (Morphism): the block morphism
         """
         sourceObj = Object.fold_oplus(sourceBlocks)
         targetObj = Object.fold_oplus(targetBlocks)
@@ -164,8 +304,13 @@ class Morphism():
     @classmethod
     def oplusblock(cls, morphisms: list[list[Morphism]]) -> Morphism:
         """
-        Assembles oplus_i source_i -> oplus_j target_j from a dense matrix of morphisms, block
-        (j, i): source_i -> target_j (morphisms[j][i]).
+        The block morphism (+)_i source_i -> (+)_j target_j of a dense matrix of morphisms. Raises a ValueError if the
+        sources of a column or the targets of a row disagree.
+
+        PARAMETERS
+            morphisms (list[list[Morphism]]): morphisms[j][i]: source_i -> target_j
+        RETURN
+            block (Morphism): the block morphism
         """
         numTargets = len(morphisms)
         numSources = len(morphisms[0])
@@ -187,15 +332,12 @@ class Morphism():
     @classmethod
     def block(cls, morphisms: list[list[Morphism]]) -> Morphism:
         """
-        Builds a block morphism from a matrix of blocks: source = (+)_j source_j,
-        target = (+)_i target_i, inferring each source_j/target_i from whichever entries in that
-        column/row aren't the literal 0 placeholder - unlike oplusblock(), an entirely-zero
-        row/column can be skipped without spelling out its shape via cls.zero(...).
+        The block morphism (+)_j source_j -> (+)_i target_i of a matrix of morphisms, where zero blocks can be given
+        as the literal 0. Unlike oplusblock, the sources and targets are inferred from the nonzero entries, so every
+        row and column needs at least one.
 
         PARAMETERS
-            morphisms (list[list[Morphism]]): morphisms[i][j]: source_j -> target_i, or the
-                literal 0 for the zero morphism (only skippable if source_j/target_i is
-                inferable from another entry in that column/row)
+            morphisms (list[list[Morphism]]): morphisms[i][j]: source_j -> target_i, or 0
         RETURN
             block (Morphism): (+)_j source_j -> (+)_i target_i
         """
@@ -230,26 +372,85 @@ class Morphism():
         }
         return cls._block_morphism(sourceBlocks, targetBlocks, entries)
 
+    # tensor products
+    def otimes(self, other: Morphism) -> Morphism:
+        """
+        Tensor product with other, not implemented in the abstract class.
+
+        PARAMETERS
+            other (Morphism): the second factor
+        RETURN
+            product (Morphism): self (x) other
+        """
+        raise ValueError("Not implemented.")
+
+    @staticmethod
+    def fold_otimes(pieces: list[Morphism]) -> Morphism:
+        """
+        Tensor product of a list of morphisms, from left to right, mirroring Object.fold_otimes.
+
+        PARAMETERS
+            pieces (list[Morphism]): the factors, at least one
+        RETURN
+            product (Morphism): pieces[0] (x) pieces[1] (x) ...
+        """
+        total = pieces[0]
+        for piece in pieces[1:]:
+            total = total.otimes(piece)
+        return total
+
+    # comparison
     def compare(self, other: Morphism) -> bool:
+        """
+        Whether self and other are equal, not implemented in the abstract class.
+
+        PARAMETERS
+            other (Morphism): the morphism to compare with
+        RETURN
+            equal (bool): True if they agree
+        """
         raise ValueError("Not implemented.")
 
     def is_zero(self) -> bool:
+        """
+        Whether this is the zero morphism, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
     def is_empty(self) -> bool:
+        """
+        Whether source or target is the zero object, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
+    # kernels, images and their splittings
     def kernel(self) -> Morphism:
+        """
+        The inclusion of the kernel, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
     def image(self) -> Morphism:
+        """
+        The inclusion of the image, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
     def kernel_coimage_split(self) -> tuple[Morphism, Morphism, Morphism, Morphism]:
+        """
+        The splitting of the source into kernel and coimage, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
     def image_cokernel_split(self) -> tuple[Morphism, Morphism, Morphism, Morphism]:
+        """
+        The splitting of the target into image and cokernel, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")
 
+    # duality
     def dual(self) -> Morphism:
+        """
+        The dual morphism, not implemented in the abstract class.
+        """
         raise ValueError("Not implemented.")

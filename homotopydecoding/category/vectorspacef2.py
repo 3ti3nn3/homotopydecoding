@@ -8,59 +8,109 @@ from .. import toolbox
 
 class VectorSpaceF2(Object):
     """
-    Class to define vector spaces over F2.
-
-    PARAMETERS
-        dimension (int): dimension of the vector space
+    Finite dimensional vector space over F2, given by its dimension.
     """
     def __init__(self, dim: int):
+        """
+        PARAMETERS
+            dim (int): dimension of the vector space
+        """
         self.dimension = int(dim)
 
     @classmethod
     def identity(cls):
+        """
+        RETURN
+            unit (VectorSpaceF2): F2, the unit of the tensor product
+        """
         return cls(1)
 
     @classmethod
     def zero(cls):
+        """
+        RETURN
+            zero (VectorSpaceF2): the zero vector space
+        """
         return cls(0)
 
     @property
     def object(self) -> VectorSpaceF2:
+        """
+        RETURN
+            object (VectorSpaceF2): self
+        """
         return self
 
-    def is_zero(self) -> bool:
-        return self.dimension == 0
-
+    # direct sums and tensor products
     def oplus(self, other: VectorSpaceF2) -> VectorSpaceF2:
+        """
+        Direct sum, of dimension the sum of the dimensions.
+
+        PARAMETERS
+            other (VectorSpaceF2): the second summand
+        RETURN
+            sum (VectorSpaceF2): self (+) other
+        """
         if not isinstance(other, VectorSpaceF2):
             raise ValueError("other unexpected class object.")
         return VectorSpaceF2(self.dimension+other.dimension)
 
     def otimes(self, other: VectorSpaceF2) -> VectorSpaceF2:
+        """
+        Tensor product, of dimension the product of the dimensions.
+
+        PARAMETERS
+            other (VectorSpaceF2): the second factor
+        RETURN
+            product (VectorSpaceF2): self (x) other
+        """
         if not isinstance(other, VectorSpaceF2):
             raise ValueError("other unexpected class object.")
         return VectorSpaceF2(self.dimension*other.dimension)
 
+    # comparison and duality
+    def is_zero(self) -> bool:
+        """
+        RETURN
+            zero (bool): True if the dimension is 0
+        """
+        return self.dimension == 0
+
     def compare(self, other: Object) -> bool:
+        """
+        Whether other is a vector space over F2 of the same dimension.
+
+        PARAMETERS
+            other (Object): the object to compare with
+        RETURN
+            equal (bool): True if they agree
+        """
         if not isinstance(other, VectorSpaceF2):
             return False
         else:
             return self.dimension == other.dimension
 
     def dual(self) -> VectorSpaceF2:
+        """
+        RETURN
+            dual (VectorSpaceF2): self, identified with its dual via the standard basis
+        """
         return self
 
 
 class VectorSpaceMorphismF2(Morphism):
     """
-    Class to define vector space morphisms over F2.
-
-    PARAMETERS
-        source (VectorSpaceF2): source
-        target (VectorSpaceF2): target
-        morphism (scipy.sparse matrix): morphism, shape (target.dimension, source.dimension)
+    Linear map between vector spaces over F2, given by a sparse matrix of shape (target.dimension, source.dimension).
     """
     def __init__(self, source: VectorSpaceF2, target: VectorSpaceF2, morphism):
+        """
+        Stores the matrix reduced mod 2 and checks its shape.
+
+        PARAMETERS
+            source (VectorSpaceF2): source
+            target (VectorSpaceF2): target
+            morphism (np.ndarray | scipy.sparse matrix): matrix, shape (target.dimension, source.dimension)
+        """
         if not isinstance(source, VectorSpaceF2) or not isinstance(target, VectorSpaceF2):
             raise ValueError("source and target must be VectorSpaceF2.")
         self.source = source
@@ -69,16 +119,32 @@ class VectorSpaceMorphismF2(Morphism):
         self._check_shape()
 
     def _check_shape(self):
+        """
+        Raises a ValueError if the matrix does not have the shape (target.dimension, source.dimension).
+        """
         expected = (self.target.dimension, self.source.dimension)
         if self._morphism.shape != expected:
             raise ValueError(f"morphism must have shape {expected}, got {self._morphism.shape}.")
 
     @classmethod
     def identity(cls, sourcetarget: VectorSpaceF2) -> VectorSpaceMorphismF2:
+        """
+        PARAMETERS
+            sourcetarget (VectorSpaceF2): source and target
+        RETURN
+            identity (VectorSpaceMorphismF2): the identity matrix
+        """
         return cls(sourcetarget, sourcetarget, eye(sourcetarget.dimension, dtype=np.uint8, format="csr"))
 
     @classmethod
     def zero(cls, source: VectorSpaceF2 = None, target: VectorSpaceF2 = None) -> VectorSpaceMorphismF2:
+        """
+        PARAMETERS
+            source (VectorSpaceF2 | None): the source, the zero vector space if None
+            target (VectorSpaceF2 | None): the target, the zero vector space if None
+        RETURN
+            zero (VectorSpaceMorphismF2): the zero matrix
+        """
         if source is None:
             source = VectorSpaceF2.zero()
         if target is None:
@@ -87,43 +153,97 @@ class VectorSpaceMorphismF2(Morphism):
 
     @property
     def morphism(self):
+        """
+        RETURN
+            morphism (csr_matrix): the matrix, entries 0 or 1
+        """
         return self._morphism
 
     def _check_structure(self):
+        """
+        Nothing to check beyond the shape, see _check_shape.
+
+        RETURN
+            ok (bool): True
+        """
         return True
 
     def kind(self):
+        """
+        RETURN
+            kind (str): name of the class
+        """
         return type(self).__name__
 
+    # arithmetic
     def plus(self, other: VectorSpaceMorphismF2) -> VectorSpaceMorphismF2:
+        """
+        PARAMETERS
+            other (VectorSpaceMorphismF2): map with the same source and target
+        RETURN
+            sum (VectorSpaceMorphismF2): self + other
+        """
         if not self.source.compare(other.source) or not self.target.compare(other.target):
             raise ValueError("Source and target must match for addition.")
         return VectorSpaceMorphismF2(self.source, self.target, self.morphism + other.morphism)
 
     def minus(self, other: VectorSpaceMorphismF2) -> VectorSpaceMorphismF2:
+        """
+        PARAMETERS
+            other (VectorSpaceMorphismF2): map with the same source and target
+        RETURN
+            difference (VectorSpaceMorphismF2): self - other, equal to self + other over F2
+        """
         if not self.source.compare(other.source) or not self.target.compare(other.target):
             raise ValueError("Source and target must match for subtraction.")
         return VectorSpaceMorphismF2(self.source, self.target, self.morphism - other.morphism)
 
     def times(self, other: VectorSpaceMorphismF2) -> VectorSpaceMorphismF2:
         """
-        Composition self . other : other.source -> self.target.
+        Composition self . other: other.source -> self.target.
+
+        PARAMETERS
+            other (VectorSpaceMorphismF2): map whose target is the source of self
+        RETURN
+            composition (VectorSpaceMorphismF2): self . other
         """
         if not self.source.compare(other.target):
             raise ValueError("Source of self must match target of other for composition.")
         return VectorSpaceMorphismF2(other.source, self.target, self.morphism @ other.morphism)
 
+    # direct sums and tensor products
     def oplus(self, other: VectorSpaceMorphismF2) -> VectorSpaceMorphismF2:
+        """
+        PARAMETERS
+            other (VectorSpaceMorphismF2): the second summand
+        RETURN
+            sum (VectorSpaceMorphismF2): the block diagonal map self (+) other
+        """
         newSource = self.source.oplus(other.source)
         newTarget = self.target.oplus(other.target)
         return VectorSpaceMorphismF2(newSource, newTarget, block_diag([self.morphism, other.morphism], format="csr"))
 
     def otimes(self, other: VectorSpaceMorphismF2) -> VectorSpaceMorphismF2:
+        """
+        PARAMETERS
+            other (VectorSpaceMorphismF2): the second factor
+        RETURN
+            product (VectorSpaceMorphismF2): the Kronecker product self (x) other
+        """
         newSource = self.source.otimes(other.source)
         newTarget = self.target.otimes(other.target)
         return VectorSpaceMorphismF2(newSource, newTarget, kron(self.morphism, other.morphism, format="csr"))
 
+    # comparison
     def compare(self, other: Morphism) -> bool:
+        """
+        Whether other is a map over F2 with the same source, target and matrix.
+
+        PARAMETERS
+            other (Morphism): the map to compare with
+        RETURN
+            equal (bool): True if they agree
+        """
         if not isinstance(other, VectorSpaceMorphismF2):
             return False
         return (
@@ -133,20 +253,32 @@ class VectorSpaceMorphismF2(Morphism):
         )
 
     def is_zero(self) -> bool:
+        """
+        RETURN
+            zero (bool): True if the matrix has no nonzero entry
+        """
         return self.morphism.nnz == 0
 
     def is_empty(self) -> bool:
+        """
+        RETURN
+            empty (bool): True if source or target has dimension 0
+        """
         return self.source.dimension == 0 or self.target.dimension == 0
 
+    # duality
     def dual(self) -> VectorSpaceMorphismF2:
         """
-        Dual map f^*: target^* -> source^*, represented by the transpose of the morphism.
+        RETURN
+            dual (VectorSpaceMorphismF2): f^*: target^* -> source^*, the transposed matrix
         """
         return VectorSpaceMorphismF2(self.target.dual(), self.source.dual(), self.morphism.transpose())
 
+    # kernels, images and their splittings
     def kernel(self) -> VectorSpaceMorphismF2:
         """
-        Inclusion iota: Ker(f) -> source of the kernel of the morphism.
+        RETURN
+            inclusion (VectorSpaceMorphismF2): Ker(f) -> source
         """
         kernelBasis = mod2.kernel(self.morphism)
         kernelObj = VectorSpaceF2(kernelBasis.shape[0])
@@ -154,7 +286,8 @@ class VectorSpaceMorphismF2(Morphism):
 
     def image(self) -> VectorSpaceMorphismF2:
         """
-        Inclusion iota: Im(f) -> target of the image of the morphism.
+        RETURN
+            inclusion (VectorSpaceMorphismF2): Im(f) -> target
         """
         imageBasis = mod2.row_basis(self.morphism.transpose())
         imageObj = VectorSpaceF2(imageBasis.shape[0])
@@ -162,14 +295,14 @@ class VectorSpaceMorphismF2(Morphism):
 
     def kernel_coimage_split(self) -> tuple[VectorSpaceMorphismF2, VectorSpaceMorphismF2, VectorSpaceMorphismF2, VectorSpaceMorphismF2]:
         """
-        Computes ker(f) and coim(f) = A/ker(f) together with a chosen retraction of the kernel's
-        inclusion and a chosen section of the coimage's canonical projection.
+        Splits the source A = ker(f) (+) coim(f), with a chosen retraction of the kernel inclusion and a chosen section
+        of the coimage projection.
 
-        RETURNS
+        RETURN
             inclusion (VectorSpaceMorphismF2): ker(f) -> A
-            retraction (VectorSpaceMorphismF2): A -> ker(f), a left-inverse of inclusion
-            projection (VectorSpaceMorphismF2): A -> coim(f), the canonical quotient projection
-            section (VectorSpaceMorphismF2): coim(f) -> A, a right-inverse of projection
+            retraction (VectorSpaceMorphismF2): A -> ker(f), a left inverse of inclusion
+            projection (VectorSpaceMorphismF2): A -> coim(f), the quotient projection
+            section (VectorSpaceMorphismF2): coim(f) -> A, a right inverse of projection
         """
         kernelBasis = mod2.kernel(self.morphism)
         complement = mod2.row_complement_basis(kernelBasis)
@@ -188,14 +321,14 @@ class VectorSpaceMorphismF2(Morphism):
 
     def image_cokernel_split(self) -> tuple[VectorSpaceMorphismF2, VectorSpaceMorphismF2, VectorSpaceMorphismF2, VectorSpaceMorphismF2]:
         """
-        Computes im(f) and coker(f) = B/im(f) together with a chosen retraction of the image's
-        inclusion and a chosen section of the cokernel's canonical projection.
+        Splits the target B = im(f) (+) coker(f), with a chosen retraction of the image inclusion and a chosen section
+        of the cokernel projection.
 
-        RETURNS
+        RETURN
             inclusion (VectorSpaceMorphismF2): im(f) -> B
-            retraction (VectorSpaceMorphismF2): B -> im(f), a left-inverse of inclusion
-            projection (VectorSpaceMorphismF2): B -> coker(f), the canonical quotient projection
-            section (VectorSpaceMorphismF2): coker(f) -> B, a right-inverse of projection
+            retraction (VectorSpaceMorphismF2): B -> im(f), a left inverse of inclusion
+            projection (VectorSpaceMorphismF2): B -> coker(f), the quotient projection
+            section (VectorSpaceMorphismF2): coker(f) -> B, a right inverse of projection
         """
         imageBasis = mod2.row_basis(self.morphism.transpose())
         complement = mod2.row_complement_basis(imageBasis)

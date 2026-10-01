@@ -17,6 +17,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+# local folder, index columns and remote locations of the database
 DATA_DIR = Path(__file__).parent / "qtanner_data"
 INDEX_FIELDS = ["code_id", "track", "group", "n", "k", "d_ub"]
 SITE = "https://aleverrier.github.io/qtanner-search"
@@ -29,7 +30,14 @@ TRACKS = {
 }
 
 
+# downloading single files
 def _ssl_context():
+    """
+    An SSL context with CA certificates, since python.org builds on macOS ship without them.
+
+    RETURN
+        context (ssl.SSLContext): from certifi if installed, otherwise from the system bundle
+    """
     # python.org builds on macOS ship without CA certificates: prefer certifi, then the system bundle
     try:
         import certifi
@@ -39,10 +47,20 @@ def _ssl_context():
         return ssl.create_default_context(cafile=systemBundle if systemBundle.exists() else None)
 
 
+# shared by all downloads, needs _ssl_context above
 _CONTEXT = _ssl_context()
 
 
 def _download(url, path):
+    """
+    Downloads url to path, printing the HTTP error code instead of raising.
+
+    PARAMETERS
+        url (str): the file to download
+        path (Path): where to write it
+    RETURN
+        ok (bool): True if the download succeeded
+    """
     try:
         with urllib.request.urlopen(url, context=_CONTEXT) as resp:
             path.write_bytes(resp.read())
@@ -52,19 +70,30 @@ def _download(url, path):
         return False
 
 
+# downloading a filtered set of codes
 def fetch(track="633", n_min=None, n_max=None, k=None, min_d=None, group=None, limit=None, workers=8):
     """
-    Downloads Hx/Hz of all codes of a track matching the filters into qtanner_data/<track>/ and
-    updates qtanner_data/index.csv. Files already present are skipped.
+    Downloads Hx and Hz of all codes of a track matching the filters into qtanner_data/<track>/ and updates
+    qtanner_data/index.csv. Files already present are skipped.
 
+    PARAMETERS
+        track (str): local code of the database, key of TRACKS
+        n_min (int | None): minimal number of qubits
+        n_max (int | None): maximal number of qubits
+        k (int | None): number of logical qubits
+        min_d (int | None): minimal distance upper bound
+        group (str | None): substring of the group the code is built from
+        limit (int | None): at most this many codes
+        workers (int): number of parallel downloads
     RETURN
-        list of code_ids for which both matrices are available
+        codeIds (list[str]): the codes for which both matrices are available
     """
     dataUrl, tag = TRACKS[track]
     with urllib.request.urlopen(dataUrl, context=_CONTEXT) as resp:
         codes = json.load(resp)["codes"]
 
     def keep(c):
+        """ Whether code c passes all filters. """
         return ((n_min is None or c["n"] >= n_min) and (n_max is None or c["n"] <= n_max)
                 and (k is None or c["k"] == k) and (min_d is None or c["d_ub"] >= min_d)
                 and (group is None or group in c["group"]))
@@ -74,6 +103,7 @@ def fetch(track="633", n_min=None, n_max=None, k=None, min_d=None, group=None, l
     outDir.mkdir(parents=True, exist_ok=True)
 
     def get(c):
+        """ Downloads the missing matrices of code c, True if both are available. """
         ok = True
         for kind in ("Hx", "Hz"):
             name = f"{track}__{c['code_id']}__{kind}.mtx"

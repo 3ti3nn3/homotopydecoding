@@ -7,26 +7,23 @@ from ..category.laurentring import LaurentRingMorphism
 from ..category.symbols import SymbolicObject, SymbolicMorphism, MatrixMorphism
 from ..category.vectorspacef2 import VectorSpaceF2, VectorSpaceMorphismF2
 
+# rows of a grid, in the order of the blocks of the total complex
 _ROWS_DESC = (3, 2, 1, 0)
 
 
 class Grid():
 	"""
-	Class to represent the complex data of a height-4 mapping cone, i.e. x and y have support in
-		y = 3: 4, 3, 2, 1, 0
-		y = 2: 5, 4, 3, 2, 1
-		y = 1: 6, 5, 4, 3, 2
-		y = 0: 7, 6, 5, 4, 3
-
-	PARAMETERS
-		grid (dict{tuple(int, int): list[Object, Morphism, Morphism, Morphism, Morphism]})
-			X_{x,y}
-			d0 = d^0_{x,y}: X_{x,y} -> X_{x-1,y}
-			d1 = d^1_{x,y}: X_{x,y} -> X_{x,y-1}
-			d2 = d^2_{x,y}: X_{x,y} -> X_{x+1,y-2}
-			d3 = d^3_{x,y}: X_{x,y} -> X_{x+2,y-3}
+	Grid of objects X_{x,y} in the rows y = 3, 2, 1, 0 of a height-4 mapping cone, with the maps d0: X_{x,y} -> X_{x-1,y},
+	d1: -> X_{x,y-1}, d2: -> X_{x+1,y-2} and d3: -> X_{x+2,y-3}. Its total complex is reduced to the homology of the
+	rows by the homological perturbation lemma.
 	"""
 	def __init__(self, grid: dict):
+		"""
+		Stores the entries, replaces maps given as 0 by zero morphisms and checks the structure.
+
+		PARAMETERS
+			grid (dict[tuple[int, int], list]): (x, y) -> [X_{x,y}, d0, d1, d2, d3], each map a Morphism or 0
+		"""
 		self.grid = dict(grid)
 		self._resolve_zero_maps()
 		self._check_structure()
@@ -34,16 +31,15 @@ class Grid():
 	@classmethod
 	def zero(cls) -> Grid:
 		"""
-		Initializes a zero grid, i.e. an empty dictionary.
+		RETURN
+			zero (Grid): the grid without entries
 		"""
 		return cls({})
 
 	def _resolve_zero_maps(self):
 		"""
-		Replaces any d0/d1/d2/d3 given as the literal 0 (a shorthand for "no map here") with the
-		correctly-shaped zero morphism source -> target for that position - source is the entry's
-		own object, target is whatever object sits at that d-index's target position (zero-padded
-		via _object_at if that position is itself missing from the grid).
+		Replaces every map given as the literal 0 by the zero morphism from its object to the object at its target,
+		which is the zero object for missing positions.
 		"""
 		if not self.grid:
 			return
@@ -62,15 +58,21 @@ class Grid():
 			self.grid[key] = [obj] + resolved
 
 	def _object_class(self):
+		"""
+		RETURN
+			objectCls (type): the class of the objects of the grid
+		"""
 		if not self.grid:
 			raise ValueError("Cannot infer the object type: this grid has no entries.")
 		return type(next(iter(self.grid.values()))[0])
 
 	def _morphism_class(self):
 		"""
-		Scans every d0/d1/d2/d3 across the whole grid for the first actual Morphism instance,
-		rather than just the first entry's d0 - during _resolve_zero_maps() that particular slot
-		may still be an unresolved literal 0.
+		The class of the first actual Morphism among all maps, since some may still be the literal 0. Falls back to the
+		object class for grids of only zero maps over F2 or the symbolic category.
+
+		RETURN
+			morphismCls (type): subclass of Morphism
 		"""
 		for entry in self.grid.values():
 			for d in entry[1:]:
@@ -88,74 +90,10 @@ class Grid():
 				return SymbolicMorphism
 		raise ValueError("Cannot infer the morphism type: this grid has no non-zero morphisms.")
 
-	def _object_at(self, key: tuple) -> Object:
-		"""
-		Object X_key, treating any key missing from the grid as the implicit zero object.
-		"""
-		if key in self.grid:
-			return self.grid[key][0]
-		return self._object_class().zero()
-
-	def _morphism_at(self, key: tuple, index: int) -> Morphism:
-		"""
-		d{index} at key (index in {0,1,2,3}), treating a missing key as the implicit zero morphism
-		between the (zero-padded) objects at key and its d{index}-target.
-		"""
-		if key in self.grid:
-			return self.grid[key][1 + index]
-		target = self.d_indices(key)[index]
-		return self._morphism_class().zero(self._object_at(key), self._object_at(target))
-
-	def _row_bounds(self, row: int):
-		"""
-		(min x, max x) of the entries stored in the grid for the given row, or None if the row is empty.
-		"""
-		xs = [x for (x, y) in self.grid if y == row]
-		return (min(xs), max(xs)) if xs else None
-
-	def _col_bounds(self, col: int):
-		"""
-		(min y, max y) of the entries stored in the grid for the given column, or None if the column is empty.
-		"""
-		ys = [y for (x, y) in self.grid if x == col]
-		return (min(ys), max(ys)) if ys else None
-
-	def d_indices(self, index: tuple) -> tuple:
-		"""
-		Computes for a given index = (x,y), i.e. for given position on the grid the target location on the grid of the
-		d0, d1, d2, and d3 maps.
-		"""
-		x, y = index
-		return (x - 1, y), (x, y - 1), (x + 1, y - 2), (x + 2, y - 3)
-
-	def add_item(self, key, item):
-		"""
-		Adds an entry of the grid to the grid. Checks whether there is already an entry.
-		"""
-		if key in self.grid:
-			raise ValueError(f"Grid already has an entry at {key}.")
-		self.grid[key] = item
-
-	def get_item(self, key):
-		"""
-		Returns entry of the grid with key
-
-		RETURNS
-			list[Object, Morphism, Morphism, Morphism, Morphism]
-		"""
-		return self.grid.get(key)
-
-	def delete_item(self, key):
-		"""
-		Deletes the item corresponding to key if available.
-		"""
-		return self.grid.pop(key, None)
-
 	def _check_structure(self):
 		"""
-		Checks whether the morphism source and target of morphisms agree with object in the grid
-		data, and whether the composition of two consecutive, horizontal morphisms are zero, and
-		raises an error if not.
+		Checks that every map goes from its object to the object at its target, and that d0 d0 = 0 if the category can
+		verify it. Raises a ValueError otherwise.
 		"""
 		for key, (obj, d0, d1, d2, d3) in self.grid.items():
 			targets = self.d_indices(key)
@@ -171,11 +109,94 @@ class Grid():
 				if not self.grid[previous][1].times(d0).is_zero():
 					raise ValueError(f"d0*d0 boundary condition violated at {key}.")
 
+	# access to the entries
+	def d_indices(self, index: tuple) -> tuple:
+		"""
+		The target positions of d0, d1, d2 and d3 at a position.
+
+		PARAMETERS
+			index (tuple[int, int]): position (x, y)
+		RETURN
+			targets (tuple): (x-1, y), (x, y-1), (x+1, y-2), (x+2, y-3)
+		"""
+		x, y = index
+		return (x - 1, y), (x, y - 1), (x + 1, y - 2), (x + 2, y - 3)
+
+	def _object_at(self, key: tuple) -> Object:
+		"""
+		PARAMETERS
+			key (tuple[int, int]): position (x, y)
+		RETURN
+			object (Object): X_key, the zero object for missing positions
+		"""
+		if key in self.grid:
+			return self.grid[key][0]
+		return self._object_class().zero()
+
+	def _morphism_at(self, key: tuple, index: int) -> Morphism:
+		"""
+		PARAMETERS
+			key (tuple[int, int]): position (x, y)
+			index (int): 0, 1, 2 or 3 for d0, d1, d2, d3
+		RETURN
+			morphism (Morphism): d{index} at key, the zero morphism for missing positions
+		"""
+		if key in self.grid:
+			return self.grid[key][1 + index]
+		target = self.d_indices(key)[index]
+		return self._morphism_class().zero(self._object_at(key), self._object_at(target))
+
+	def add_item(self, key, item):
+		"""
+		Adds an entry, raises a ValueError if the position is already taken.
+
+		PARAMETERS
+			key (tuple[int, int]): position (x, y)
+			item (list): [X_{x,y}, d0, d1, d2, d3]
+		"""
+		if key in self.grid:
+			raise ValueError(f"Grid already has an entry at {key}.")
+		self.grid[key] = item
+
+	def get_item(self, key):
+		"""
+		PARAMETERS
+			key (tuple[int, int]): position (x, y)
+		RETURN
+			item (list | None): [X_{x,y}, d0, d1, d2, d3], None for missing positions
+		"""
+		return self.grid.get(key)
+
+	def delete_item(self, key):
+		"""
+		Deletes the entry at key if there is one.
+
+		PARAMETERS
+			key (tuple[int, int]): position (x, y)
+		RETURN
+			item (list | None): the deleted entry, None for missing positions
+		"""
+		return self.grid.pop(key, None)
+
+	# rows and columns as chain complexes
+	def _row_bounds(self, row: int):
+		"""
+		PARAMETERS
+			row (int): y
+		RETURN
+			bounds (tuple[int, int] | None): (min x, max x) of the entries of the row, None if it is empty
+		"""
+		xs = [x for (x, y) in self.grid if y == row]
+		return (min(xs), max(xs)) if xs else None
+
 	def rows(self, row: int) -> ChainComplex:
 		"""
-		Builds the ChainComplex of the rowth row.
-			X_y = [X_{x(y),y}, X_{x(y)+1,y}, X_{x(y)+2,y}, X_{x(y)+3,y}, X_{x(y)+4,y}]
-			d^{X_y}_y = d^0_{x,y}: X_{x,y} -> X_{x-1,y}
+		The chain complex of a row, with the objects X_{x,y} from its smallest x upwards and the maps d0.
+
+		PARAMETERS
+			row (int): y
+		RETURN
+			complex (ChainComplex): the row
 		"""
 		bounds = self._row_bounds(row)
 		if bounds is None:
@@ -185,11 +206,24 @@ class Grid():
 		differentials = [self._morphism_at((x, row), 0) for x in range(lo + 1, hi + 1)]
 		return ChainComplex(chains, differentials)
 
+	def _col_bounds(self, col: int):
+		"""
+		PARAMETERS
+			col (int): x
+		RETURN
+			bounds (tuple[int, int] | None): (min y, max y) of the entries of the column, None if it is empty
+		"""
+		ys = [y for (x, y) in self.grid if x == col]
+		return (min(ys), max(ys)) if ys else None
+
 	def columns(self, col: int) -> ChainComplex:
 		"""
-		Builds the ChainComplex of the colth column.
-			X_x = [X_{x,y(x)}, X_{x,y(x)+1}, ..., X_{x,y(x)+n}]
-			d^{X_x}_x = d^1_{x,y}: X_{x,y} -> X_{x,y-1}
+		The chain complex of a column, with the objects X_{x,y} from its smallest y upwards and the maps d1.
+
+		PARAMETERS
+			col (int): x
+		RETURN
+			complex (ChainComplex): the column
 		"""
 		bounds = self._col_bounds(col)
 		if bounds is None:
@@ -199,19 +233,14 @@ class Grid():
 		differentials = [self._morphism_at((col, y), 1) for y in range(lo + 1, hi + 1)]
 		return ChainComplex(chains, differentials)
 
+	# second layer: the homology of the rows
 	def second_layer(self) -> Grid:
 		"""
-		Builds the grid of the second layer, i.e. the objects are the horizontal homology and the maps are
-		those composed bei the injection before and the projection after applying the maps.
-			Y_{x,y} = H_x(X_y)
-			dY0 = d^0_{x,y}: H_x(X_y) i-> X_{x,y} -> X_{x-1,y} ->> H_{x-1}(X_{y}): 0
-			dY1 = d^1_{x,y}: H_x(X_y) i-> X_{x,y} -> X_{x,y-1} ->> H_{x}(X_{y-1})
-			dY2 = d^2_{x,y}: H_x(X_y) i-> X_{x,y} -> X_{x+1,y-2} ->> H_{x+1}(X_{y-2})
-			dY3 = d^3_{x,y}: H_x(X_y) i-> X_{x,y} -> X_{x+2,y-3} ->> H_{x+2}(X_{y-3})
+		The grid of the row homologies Y_{x,y} = H_x(X_y), with maps p . d . i through the homology inclusion i and
+		projection p. dY0 is always zero, since d0 maps cycles to boundaries.
 
-		dY0 is always the zero map: it's the differential's own induced map on its own homology
-		(a cycle's image under d0 is a boundary, hence zero in homology), so it never needs to be
-		computed via the inclusion/projection composite the way dY1/dY2/dY3 do.
+		RETURN
+			grid (Grid): the second layer
 		"""
 		rowsPresent = sorted({y for (_, y) in self.grid})
 		rowComplexes = {y: self.rows(y) for y in rowsPresent}
@@ -219,6 +248,9 @@ class Grid():
 		morphismCls = self._morphism_class()
 
 		def homology_at(x, y):
+			"""
+			H_x(X_y), the zero object for missing rows.
+			"""
 			if y not in rowComplexes:
 				return self._object_class().zero()
 			return rowComplexes[y].homology(x - rowStart[y])
@@ -243,10 +275,11 @@ class Grid():
 
 		return Grid(newGrid)
 
+	# total complex
 	def _total_degrees(self) -> list:
 		"""
-		Every x+y value present in the grid, sorted ascending - the shared total-degree grading
-		under which d0, d1, d2 and d3 all drop the total degree by exactly 1.
+		RETURN
+			degrees (list[int]): every total degree x + y of the grid, ascending
 		"""
 		if not self.grid:
 			raise ValueError("Cannot build the total complex of an empty grid.")
@@ -254,17 +287,24 @@ class Grid():
 
 	def _total_space(self, k: int) -> Object:
 		"""
-		X_k = (+) over the 4 rows (y=3,2,1,0) of the object sitting at total degree k in that row.
+		PARAMETERS
+			k (int): total degree
+		RETURN
+			chain (Object): X_k = (+)_y X_{k-y,y} over the rows y = 3, 2, 1, 0
 		"""
 		return Object.fold_oplus([self._object_at((k - row, row)) for row in _ROWS_DESC])
 
 	def _total_differential(self, k: int, kPrev: int, diagonalOnly: bool) -> Morphism:
 		"""
-		Block matrix X_k -> X_kPrev (kPrev = k - 1) in the row order (y=3,2,1,0): entry
-		(targetRow, sourceCol) is d^{ySource - yTarget} at the source position, present whenever
-		0 <= ySource - yTarget <= 3 (i.e. d0 on the diagonal, d1/d2/d3 below it). diagonalOnly
-		restricts this to just the d0 (same-row) entries, used for the block-diagonal complex
-		special_deformation_retract() is built against before perturbation.
+		The block differential X_k -> X_kPrev, with d^{ySource - yTarget} in block (targetRow, sourceRow), i.e. d0 on
+		the diagonal and d1, d2, d3 below it.
+
+		PARAMETERS
+			k (int): total degree of the source
+			kPrev (int): total degree of the target, k - 1
+			diagonalOnly (bool): only the d0 blocks, for the unperturbed complex
+		RETURN
+			differential (Morphism): the block differential
 		"""
 		morphismCls = self._morphism_class()
 		sourceBlocks = [self._object_at((k - row, row)) for row in _ROWS_DESC]
@@ -282,6 +322,14 @@ class Grid():
 		return morphismCls._block_morphism(sourceBlocks, targetBlocks, entries)
 
 	def _total_complex(self, diagonalOnly: bool) -> ChainComplex:
+		"""
+		The total complex, raising a ValueError if the total degrees have a gap.
+
+		PARAMETERS
+			diagonalOnly (bool): only the d0 blocks, for the unperturbed complex
+		RETURN
+			complex (ChainComplex): the total complex
+		"""
 		totalDegrees = self._total_degrees()
 		chains = [self._total_space(k) for k in totalDegrees]
 		differentials = []
@@ -294,30 +342,25 @@ class Grid():
 
 	def total_complex(self) -> ChainComplex:
 		"""
-		Builds the total chain complex. The chains are the direct sums of diagonal object and
-		the differentials are the d maps of the grid:
-			X = [X_0, X_1, X_2, X_3, X_4]
-				X_k = X_{k,0} (+) X_{k-1,1} (+) X_{k-2,2} (+) X_{k-3,3}
-			d^X_k, in the row order (y=3,2,1,0), is the block matrix with entry
-			(targetRow, sourceCol) = d^{ySource - yTarget} whenever 0 <= ySource - yTarget <= 3,
-			i.e. d0 on the block diagonal and d1/d2/d3 strictly below it.
+		The total complex X_k = X_{k,0} (+) X_{k-1,1} (+) X_{k-2,2} (+) X_{k-3,3} with the full block differential, see
+		_total_differential.
+
+		RETURN
+			complex (ChainComplex): the total complex
 		"""
 		return self._total_complex(diagonalOnly=False)
 
+	# homotopy sections of the total complex and the homological perturbation lemma
 	def _assemble_homotopy_section(self, cls, Y, component) -> HomotopySectionRetraction:
 		"""
-		Shared assembly behind special_deformation_retract()/homotopy_section_from_grid(): both
-		build the block-diagonal total complex's homotopy section as the row-by-row block sum of a
-		(projection, inclusion, homotopy) triple per grid position - only where that triple comes
-		from differs (canonical homology data vs a caller-supplied homSec dict). Constructing cls
-		(HomotopySectionRetraction or SpecialDeformationRetract) does the actual validation.
+		The homotopy section of the block diagonal total complex onto Y, as row by row block sums of the per-position
+		(projection, inclusion, homotopy). Constructing cls validates the result.
 
 		PARAMETERS
 			cls (type): HomotopySectionRetraction or SpecialDeformationRetract
-			Y (ChainComplex): block-diagonal total complex of the second layer
-			component (Callable[[int, int, str], Morphism]): component(x, y, kind) for
-				kind in {"projection", "inclusion", "homotopy"}, the corresponding Morphism at
-				grid position (x, y) (zero-padded for missing positions)
+			Y (ChainComplex): block diagonal total complex of the second layer
+			component (Callable[[int, int, str], Morphism]): component(x, y, kind) for kind "projection", "inclusion"
+				or "homotopy" at position (x, y), zero for missing positions
 		RETURN
 			sdrData (HomotopySectionRetraction): built via cls
 		"""
@@ -325,6 +368,9 @@ class Grid():
 		morphismCls = self._morphism_class()
 
 		def block_sum(k, kind):
+			"""
+			The block diagonal sum of the components of all rows in total degree k.
+			"""
 			pieces = [component(k - row, row, kind) for row in _ROWS_DESC]
 			if morphismCls is SymbolicMorphism:
 				# MatrixMorphism.diagonal, not the oplus fold below: keeps these row components
@@ -348,22 +394,11 @@ class Grid():
 
 	def special_deformation_retract(self) -> SpecialDeformationRetract:
 		"""
-		Builds the 'canonical' special deformation retract of the block-diagonal complex (the
-		total complex restricted to its d0-only, same-row entries) onto the block-diagonal second
-		layer (whose own d0 is always zero) - i.e. the product, row by row, of each row's own
-		canonical homotopy. apply_hpl() then perturbs this by the off-diagonal d1+d2+d3 part of
-		the true total differential to get the retract for the actual total_complex().
-			X = block-diagonal complex of the grid
-			Y = block-diagonal complex of the second layer grid
-			projection = block-diagonal (per row) sum of each row's canonical homology projection
-				p_k = p_{k,3} (+) p_{k-1,2} (+) p_{k-2,1} (+) p_{k-3,0}
-			inclusion = block-diagonal (per row) sum of each row's canonical homology inclusion
-				i_k = i_{k,3} (+) i_{k-1,2} (+) i_{k-2,1} (+) i_{k-3,0}
-			homotopy = block-diagonal (per row) sum of each row's canonical contracting homotopy
-				h_k = h_{k,3} (+) h_{k-1,2} (+) h_{k-2,1} (+) h_{k-3,0}
+		The canonical special deformation retract of the block diagonal (d0 only) total complex onto the block diagonal
+		second layer, the row by row sum of the canonical retracts of the rows. apply_hpl perturbs it by d1 + d2 + d3.
 
 		RETURN
-			sdrData (SpecialDeformationRetract): (X, Y, projection, inclusion, homotopy)
+			sdrData (SpecialDeformationRetract): (projection, inclusion, homotopy)
 		"""
 		Y = self.second_layer()._total_complex(diagonalOnly=True)
 		morphismCls = self._morphism_class()
@@ -379,6 +414,9 @@ class Grid():
 			rowHomotopy[row] = rowComplexes[row].sdr().homotopy
 
 		def component(x, y, kind):
+			"""
+			The canonical projection, inclusion or homotopy of the row y at position x.
+			"""
 			if y not in rowComplexes:
 				zeroObj = objectCls.zero()
 				return morphismCls.zero(zeroObj, zeroObj)
@@ -397,33 +435,36 @@ class Grid():
 
 	def homotopy_section_from_grid(self, homSec: dict[tuple[int, int], list[Morphism]]) -> HomotopySectionRetraction:
 		"""
-		Gets all the data needed to build homotopy equivalence to the second layer of grid. Checks first that the
-		data is a valid homotopy section. For this it build the homotopy section data of the total complex and returns
-		this data as a HomotopySectionRetraction object.
-
-		Y's objects are taken directly from homSec's own projection targets (dY0 is always the zero
-		map - the diagonalOnly=True second layer never needs anything beyond that, see
-		second_layer()) rather than from self.second_layer(), which would require literal homology
-		and is unavailable outside VectorSpaceF2; this way the method works for any category.
+		The homotopy section of the block diagonal total complex from given per-position homotopy section data. The
+		objects of Y are the targets of the given projections, so unlike special_deformation_retract this works in
+		every category.
 
 		PARAMETERS
-			homSec (dict[tuple[int, int], list[Morphism]]): dictionary of homotopy section data for each entry in the grid,
-				where each entry is a list of three morphisms: (projection, inclusion, homotopy) for that entry.
-		RETURNS
-			HomotopySectionRetraction: object containing the homotopy section data for the total complex of the grid.
+			homSec (dict[tuple[int, int], list[Morphism]]): (x, y) -> [projection, inclusion, homotopy] for every entry
+		RETURN
+			homotopySection (HomotopySectionRetraction): the homotopy section of the total complex
 		"""
 		morphismCls = self._morphism_class()
 		kindIndex = {"projection": 0, "inclusion": 1, "homotopy": 2}
 
 		def entry(x, y):
+			"""
+			The data of homSec at (x, y), raising a ValueError if it is missing.
+			"""
 			if (x, y) not in homSec:
 				raise ValueError(f"homSec is missing an entry for grid position {(x, y)}.")
 			return homSec[(x, y)]
 
 		def Yobj_at(x, y):
+			"""
+			The target of the projection at (x, y), the zero object for missing positions.
+			"""
 			return entry(x, y)[kindIndex["projection"]].target if (x, y) in self.grid else self._object_class().zero()
 
 		def component(x, y, kind):
+			"""
+			The given projection, inclusion or homotopy at (x, y), zero for missing positions.
+			"""
 			if (x, y) in self.grid:
 				return entry(x, y)[kindIndex[kind]]
 			# (x, y) itself is off-grid (implicitly zero), but for "homotopy" the target
@@ -459,19 +500,14 @@ class Grid():
 
 	def apply_hpl(self, homSec: dict[tuple[int, int], list[Morphism]] = None) -> Perturbation:
 		"""
-		Builds the perturbed special deformation retract by applying the homological perturbation lemma to
-		special deformation retract. Method falls back to the implementation in 'homology.py'.
-
-		The perturbation is exactly the off-diagonal part of the true total differential that the
-		block-diagonal special_deformation_retract() left out: delta = d^{total_complex} - d^{block-diagonal}.
+		Applies the homological perturbation lemma to the homotopy section of the block diagonal total complex, with the
+		perturbation delta = d^{total} - d^{block diagonal}.
 
 		PARAMETERS
-			homSec (dict[tuple[int, int], list[Morphism]], optional): if given, per-position
-				(projection, inclusion, homotopy) data used to build the starting homotopy section
-				via homotopy_section_from_grid(); if None (default), the canonical
-				special_deformation_retract() is used instead.
+			homSec (dict[tuple[int, int], list[Morphism]] | None): per-position (projection, inclusion, homotopy) for
+				homotopy_section_from_grid, None for special_deformation_retract
 		RETURN
-			sdrPert (Perturbation)
+			sdrPert (Perturbation): the perturbed homotopy section
 		"""
 		sdr = self.special_deformation_retract() if homSec is None else self.homotopy_section_from_grid(homSec)
 		X0 = sdr.section.source
@@ -479,14 +515,14 @@ class Grid():
 		perturbation = [fullX.differential(i).minus(X0.differential(i)) for i in range(len(X0.chains) - 1)]
 		return Perturbation(sdr, perturbation)
 
+	# reduction to vector spaces over F2
 	def vectorspacesf2(self) -> Grid:
 		"""
-		Converts a grid built over the LaurentRing category to the corresponding grid over
-		VectorSpaceF2, by applying LaurentRing.vectorspacesf2()/LaurentRingMorphism.vectorspacesf2()
-		to every object/morphism entry. Only implemented for grids of LaurentRing/LaurentRingMorphism.
+		Converts a grid over the Laurent ring category to vector spaces over F2, entry by entry. Only implemented for
+		LaurentRingMorphism grids.
 
 		RETURN
-			grid (Grid): the same grid, translated into VectorSpaceF2/VectorSpaceMorphismF2
+			grid (Grid): the same grid over VectorSpaceF2
 		"""
 		if self._morphism_class() is not LaurentRingMorphism:
 			raise ValueError(
@@ -497,19 +533,3 @@ class Grid():
 			for key, entry in self.grid.items()
 		}
 		return Grid(newGrid)
-
-
-def assert_hpl_consistent(X, sdrPert):
-	"""
-	Asserts that X.vectorspacesf2().apply_hpl() agrees with sdrPert (X.apply_hpl() over the
-	Laurent-ring category) -- i.e. that reducing to vector spaces over F2 commutes with applying
-	the homotopy perturbation lemma.
-	"""
-	XVec = X.vectorspacesf2()
-	XVecSdr = XVec.apply_hpl()
-	assert XVecSdr.projection.source.compare(sdrPert.projection.source.vectorspacesf2()), "X complex does not agree."
-	assert XVecSdr.projection.target.compare(sdrPert.projection.target.vectorspacesf2()), "Y complex does not agree."
-	assert XVecSdr.inclusion.compare(sdrPert.inclusion.vectorspacesf2()), "Inclusion do not agree."
-	assert XVecSdr.pProjection.source.compare(sdrPert.pProjection.source.vectorspacesf2()), "Perturbed X complex does not agree."
-	assert XVecSdr.pProjection.target.compare(sdrPert.pProjection.target.vectorspacesf2()), "Perturbed Y complex does not agree."
-	assert XVecSdr.pInclusion.compare(sdrPert.pInclusion.vectorspacesf2()), "Perturbed inclusions do not agree."

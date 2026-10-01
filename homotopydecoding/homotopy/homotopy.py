@@ -6,15 +6,17 @@ from ..category.laurentring import LaurentRingMorphism
 
 class HomotopySectionRetraction(Object):
 	"""
-	Class to define a homotopy section/retraction data.
-
-	PARAMETERS
-		section (ChainMorphism): f: A -> B
-		retraction (ChainMorphism): g: B -> A
-		homotopy (list[Morphism]): homotopy maps, shape (len(A), dim(A_{i+1}), dim(A_{i})),
-			h_{i}: A_{i} -> A_{i+1}
+	Homotopy section data A -f-> B -g-> A with homotopy maps h_i: A_i -> A_{i+1} such that g f - id_A = d h + h d.
 	"""
 	def __init__(self, section: ChainMorphism, retraction: ChainMorphism, homotopy: list[Morphism]):
+		"""
+		Stores the data and checks its structure and the homotopy condition.
+
+		PARAMETERS
+			section (ChainMorphism): f: A -> B
+			retraction (ChainMorphism): g: B -> A
+			homotopy (list[Morphism]): h_i: A_i -> A_{i+1}
+		"""
 		self.section = section
 		self.retraction = retraction
 		self.homotopy = homotopy
@@ -24,35 +26,23 @@ class HomotopySectionRetraction(Object):
 	@classmethod
 	def zero(cls, section: ChainMorphism, retraction: ChainMorphism) -> HomotopySectionRetraction:
 		"""
-		Builds a HomotopySectionRetraction with an all-zero homotopy. It requires thus f*g = id and g*f = id.
+		Homotopy section data with zero homotopy, which requires g f = id_A.
 
 		PARAMETERS
-			section (ChainMorphism):
-			retraction (ChainMorphism):
-		RERSULTS
-			(HomotopySectionRetraction): all-zero homotopy
+			section (ChainMorphism): f: A -> B
+			retraction (ChainMorphism): g: B -> A
+		RETURN
+			homotopySection (HomotopySectionRetraction): the data with zero homotopy
 		"""
 		source = section.source
 		morphismCls = section._morphism_class()
 		homotopy = [morphismCls.zero(source.chain(i), source.chain(i + 1)) for i in range(len(source.chains) - 1)]
 		return cls(section, retraction, homotopy)
 
-	def _homotopy_map(self, i: int) -> Morphism:
-		"""
-		h_i: A_i -> A_{i+1}, treating any i outside [0, len(homotopy)) as the implicit zero map of
-		the correct shape - lets the homotopy condition be checked/composed uniformly at the
-		boundary degrees without special-casing them.
-		"""
-		if 0 <= i < len(self.homotopy):
-			return self.homotopy[i]
-		source = self.section.source
-		morphismCls = type(self.homotopy[0]) if self.homotopy else self.section._morphism_class()
-		return morphismCls.zero(source.chain(i), source.chain(i + 1))
-
 	def _check_structure(self):
 		"""
-		Checks that the source and target of section and retraction agree, that the homotopy map as the expected shapes
-		and that the homotopy condition is fulfilled.
+		Checks that sources and targets of section, retraction and homotopy fit, and the homotopy condition
+		g f - id = d h + h d if the category can verify it. Raises a ValueError otherwise.
 		"""
 		A = self.section.source
 		B = self.section.target
@@ -79,17 +69,53 @@ class HomotopySectionRetraction(Object):
 			if not lhs.morphism(k).compare(rhs):
 				raise ValueError(f"Homotopy condition g*f - id = dh + hd failed at degree {k}.")
 
-	def otimes(self, other: HomotopySectionRetraction) -> HomotopySectionRetraction:
+	def _homotopy_map(self, i: int) -> Morphism:
 		"""
-		Tensor product of two homotopy section/retraction data, using the standard bidiagonal
-		tensor trick H = h (x) id_{A'} + (g*f) (x) h' - a bidiagonal, not block-diagonal,
-		construction, since h is a degree +1 map: a block at total degree k spreads over the two
-		different total-degree-(k+1) target blocks (i+1, j) and (i, j+1).
+		h_i: A_i -> A_{i+1}, the zero map for i outside the given homotopy, so boundary degrees need no special case.
 
 		PARAMETERS
-			other (HomotopySectionRetraction): other
-		RETURNS
-			tensor (HomotopySectionRetraction): tensor product
+			i (int): degree of the source
+		RETURN
+			h (Morphism): the homotopy map in that degree
+		"""
+		if 0 <= i < len(self.homotopy):
+			return self.homotopy[i]
+		source = self.section.source
+		morphismCls = type(self.homotopy[0]) if self.homotopy else self.section._morphism_class()
+		return morphismCls.zero(source.chain(i), source.chain(i + 1))
+
+	# constructions: composition, tensor product and reduction to vector spaces over F2
+	def compose(self, other: HomotopySectionRetraction) -> HomotopySectionRetraction:
+		"""
+		Composition of A -f1-> B -g1-> A (self) with B -f2-> C -g2-> B (other), i.e. A -f2 f1-> C -g1 g2-> A with
+		homotopy h1 + g1 h2 f1. Requires other.section.source = self.section.target.
+
+		PARAMETERS
+			other (HomotopySectionRetraction): homotopy section data of the target B of self
+		RETURN
+			composite (HomotopySectionRetraction): A -> C -> A
+		"""
+		if not self.section.target.compare(other.section.source):
+			raise ValueError("Target of self and source of other must agree for composition.")
+		section = other.section.times(self.section)
+		retraction = self.retraction.times(other.retraction)
+		homotopy = [
+			self._homotopy_map(k).plus(
+				self.retraction.morphism(k + 1).times(other._homotopy_map(k)).times(self.section.morphism(k))
+			)
+			for k in range(len(self.section.source.chains) - 1)
+		]
+		return HomotopySectionRetraction(section, retraction, homotopy)
+
+	def otimes(self, other: HomotopySectionRetraction) -> HomotopySectionRetraction:
+		"""
+		Tensor product of two homotopy section data, with the bidiagonal homotopy H = h (x) id + (g f) (x) h'. Since h
+		raises the degree, a block (i, j) maps to the two blocks (i+1, j) and (i, j+1).
+
+		PARAMETERS
+			other (HomotopySectionRetraction): the second factor
+		RETURN
+			tensor (HomotopySectionRetraction): the tensor product
 		"""
 		tensorSection = self.section.otimes(other.section)
 		tensorRetraction = self.retraction.otimes(other.retraction)
@@ -104,6 +130,9 @@ class HomotopySectionRetraction(Object):
 		gf = self.retraction.times(self.section)
 
 		def blocks(k):
+			"""
+			The degrees i of A contributing to total degree k.
+			"""
 			lo, hi = max(0, k - otherDegree + 1), min(selfDegree - 1, k)
 			return list(range(lo, hi + 1)) if lo <= hi else []
 
@@ -134,13 +163,11 @@ class HomotopySectionRetraction(Object):
 
 	def vectorspacesf2(self) -> HomotopySectionRetraction:
 		"""
-		Converts a homotopy section/retraction built over the LaurentRing category to the
-		corresponding data over VectorSpaceF2, by applying ChainMorphism.vectorspacesf2() to
-		section/retraction and LaurentRingMorphism.vectorspacesf2() to every homotopy map. Only
-		implemented for LaurentRingMorphism section/retraction.
+		Converts homotopy section data over the Laurent ring category to vector spaces over F2, map by map. Only
+		implemented for LaurentRingMorphism data.
 
 		RETURN
-			(HomotopySectionRetraction): the same data, translated into VectorSpaceF2/VectorSpaceMorphismF2
+			homotopySection (HomotopySectionRetraction): the same data over VectorSpaceF2
 		"""
 		if self.section._morphism_class() is not LaurentRingMorphism:
 			raise ValueError(
@@ -154,24 +181,23 @@ class HomotopySectionRetraction(Object):
 
 class SpecialDeformationRetract(HomotopySectionRetraction):
 	"""
-	Class to define Special deformation retract.
-
-	PARAMETERS
-		inclusion (ChainMorphism): i: Y -> X
-		projection (ChainMorphism): p: X -> Y
-		homotopy (list[Morphism]): h_{i}: X_{i} -> X_{i+1}, shape (len(X), dim(X_{i+1}), dim(X_{i}))
+	Special deformation retract X -p-> Y -i-> X with homotopy h on X, satisfying p i = id_Y, h i = 0, p h = 0 and h h = 0.
 	"""
 	def __init__(self, projection: ChainMorphism, inclusion: ChainMorphism, homotopy: list[Morphism]):
+		"""
+		Stores the data and checks the conditions of a special deformation retract.
+
+		PARAMETERS
+			projection (ChainMorphism): p: X -> Y
+			inclusion (ChainMorphism): i: Y -> X
+			homotopy (list[Morphism]): h_i: X_i -> X_{i+1}
+		"""
 		super().__init__(projection, inclusion, homotopy)
 
 	def _check_structure(self):
 		"""
-		Checks the five conditions on a spceial deformation retract.
-
-			1. pi = id_Y
-			2. hi = 0
-			3. ph = 0
-			4. hh = 0
+		Checks the conditions of HomotopySectionRetraction and p i = id_Y, h i = 0, p h = 0, h h = 0. Raises a ValueError
+		otherwise.
 		"""
 		super()._check_structure()
 		if not self.section._morphism_class().verifiable:
@@ -200,34 +226,79 @@ class SpecialDeformationRetract(HomotopySectionRetraction):
 
 	@property
 	def projection(self):
+		"""
+		RETURN
+			projection (ChainMorphism): p, stored as section
+		"""
 		return self.section
 
 	@property
 	def inclusion(self):
+		"""
+		RETURN
+			inclusion (ChainMorphism): i, stored as retraction
+		"""
 		return self.retraction
 
 
 class HomotopyEquivalence(Object):
 	"""
-	Class to define a homotopy equivalence data.
-
-	PARAMETERS
-		section (HomotopySectionRetraction): homotopy section data, (f: A -> B, g: B -> A, h_A)
-		retraction (HomotopySectionRetration): homotopy retraction data, (g: B -> A, f: A -> B, h_B)
+	Homotopy equivalence A -f-> B -g-> A, i.e. homotopy section data (f, g, h_A) and (g, f, h_B).
 	"""
 	def __init__(self, morphismF, morphismG, homotopyA, homotopyB):
+		"""
+		Builds and checks both homotopy section data.
+
+		PARAMETERS
+			morphismF (ChainMorphism): f: A -> B
+			morphismG (ChainMorphism): g: B -> A
+			homotopyA (list[Morphism]): homotopy of g f ~ id_A
+			homotopyB (list[Morphism]): homotopy of f g ~ id_B
+		"""
 		self.section = HomotopySectionRetraction(morphismF, morphismG, homotopyA)
 		self.retraction = HomotopySectionRetraction(morphismG, morphismF, homotopyB)
 
+	@property
+	def morphismAB(self):
+		"""
+		RETURN
+			f (ChainMorphism): A -> B
+		"""
+		return self.section.section
+
+	@property
+	def morphismBA(self):
+		"""
+		RETURN
+			g (ChainMorphism): B -> A
+		"""
+		return self.section.retraction
+
+	@property
+	def homotopyA(self):
+		"""
+		RETURN
+			homotopy (list[Morphism]): homotopy of g f ~ id_A
+		"""
+		return self.section.homotopy
+
+	@property
+	def homotopyB(self):
+		"""
+		RETURN
+			homotopy (list[Morphism]): homotopy of f g ~ id_B
+		"""
+		return self.retraction.homotopy
+
+	# constructions: tensor product and reduction to vector spaces over F2
 	def otimes(self, other: HomotopyEquivalence) -> HomotopyEquivalence:
 		"""
-		Tensor product of the homotopy, i.e. given homotopy g*f ~ id_A, f*g ~ id_C and g'*f' ~ id_B, f'*g' ~ id_D, compute
-		(g*f) (x) (g'*f') id_{A (x) B}, (f*g) (x) (f'*g') id_{C (x) D}.
+		Tensor product of two homotopy equivalences, from the tensor products of both homotopy section data.
 
 		PARAMETERS
-			other (HomotopyEquivalence): other homotopy equivalence data to tensor with
-		RETURNS
-			tensor (HomotopyEquivalence): homotopy equivalence data for the tensor product
+			other (HomotopyEquivalence): the second factor
+		RETURN
+			tensor (HomotopyEquivalence): the tensor product
 		"""
 		tensorSection = self.section.otimes(other.section)
 		tensorRetraction = self.retraction.otimes(other.retraction)
@@ -238,12 +309,11 @@ class HomotopyEquivalence(Object):
 
 	def vectorspacesf2(self) -> HomotopyEquivalence:
 		"""
-		Converts a homotopy equivalence built over the LaurentRing category to the corresponding
-		data over VectorSpaceF2, by calling HomotopySectionRetraction.vectorspacesf2() on section
-		and retraction. Only implemented for LaurentRingMorphism section/retraction.
+		Converts a homotopy equivalence over the Laurent ring category to vector spaces over F2. Only implemented for
+		LaurentRingMorphism data.
 
 		RETURN
-			(HomotopyEquivalence): the same data, translated into VectorSpaceF2/VectorSpaceMorphismF2
+			equivalence (HomotopyEquivalence): the same data over VectorSpaceF2
 		"""
 		newSection = self.section.vectorspacesf2()
 		newRetraction = self.retraction.vectorspacesf2()
@@ -251,19 +321,3 @@ class HomotopyEquivalence(Object):
 			newSection.section, newSection.retraction,
 			newSection.homotopy, newRetraction.homotopy,
 		)
-
-	@property
-	def morphismAB(self):
-		return self.section.section
-
-	@property
-	def morphismBA(self):
-		return self.section.retraction
-
-	@property
-	def homotopyA(self):
-		return self.section.homotopy
-
-	@property
-	def homotopyB(self):
-		return self.retraction.homotopy

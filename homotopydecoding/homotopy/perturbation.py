@@ -5,30 +5,80 @@ from .homotopy import HomotopySectionRetraction
 
 class Perturbation(Object):
 	"""
-	Class to define perturbation data.
-
-	PARAMETERS
-		homotopySection (HomotopySectionRetraction): ((X, d_X), (Y, d_Y), p, i, h)
-		perturbation (list[Morphism]): perturbation of the boundary maps of X, delta_{i+1}: X_{i+1} -> X_i,
-			same indexing convention as ChainComplex.differentials
-		sigma (list[Morphism]): shape (len(X) - 1, dim(X_{i}), dim(X_{i+1})),
-			sigma_{i+1} = sum_{k=0}^{infinity} (delta*h)^k * delta: X_{i+1} -> X_i
-		perturbedHomotopySection (HomotopySectionRetraction): ((X, d_X+delta), (Y, d'_Y), p', i', h') with
-			d'_Y = d_Y + p*sigma*i
-			p' = p + p*sigma*h
-			i' = i + h*sigma*i
-			h' = h + h*sigma*h
+	Perturbation data of a homotopy section ((X, d_X), (Y, d_Y), p, i, h) by delta, and the perturbed homotopy section
+	((X, d_X + delta), (Y, d_Y + p sigma i), p + p sigma h, i + h sigma i, h + h sigma h) of the homological
+	perturbation lemma, with sigma = sum_k (delta h)^k delta.
 	"""
 	def __init__(self, homotopySection: HomotopySectionRetraction, perturbation: list[Morphism]):
+		"""
+		Computes sigma and the perturbed homotopy section.
+
+		PARAMETERS
+			homotopySection (HomotopySectionRetraction): ((X, d_X), (Y, d_Y), p, i, h)
+			perturbation (list[Morphism]): delta_{i+1}: X_{i+1} -> X_i, indexed as ChainComplex.differentials
+		"""
 		self.homotopySection = homotopySection
 		self.perturbation = perturbation
 		self._compute_sigma()
 		self._apply_hpl()
 
+	@property
+	def projection(self):
+		"""
+		RETURN
+			projection (ChainMorphism): p of the unperturbed homotopy section
+		"""
+		return self.homotopySection.section
+
+	@property
+	def inclusion(self):
+		"""
+		RETURN
+			inclusion (ChainMorphism): i of the unperturbed homotopy section
+		"""
+		return self.homotopySection.retraction
+
+	@property
+	def homotopy(self):
+		"""
+		RETURN
+			homotopy (list[Morphism]): h of the unperturbed homotopy section
+		"""
+		return self.homotopySection.homotopy
+
+	@property
+	def pProjection(self):
+		"""
+		RETURN
+			projection (ChainMorphism): p' of the perturbed homotopy section
+		"""
+		return self.perturbedHomotopySection.section
+
+	@property
+	def pInclusion(self):
+		"""
+		RETURN
+			inclusion (ChainMorphism): i' of the perturbed homotopy section
+		"""
+		return self.perturbedHomotopySection.retraction
+
+	@property
+	def pHomotopy(self):
+		"""
+		RETURN
+			homotopy (list[Morphism]): h' of the perturbed homotopy section
+		"""
+		return self.perturbedHomotopySection.homotopy
+
+	# homological perturbation lemma
 	def _perturbation_map(self, i: int) -> Morphism:
 		"""
-		delta_{i+1}: X_{i+1} -> X_i, treating any i outside [0, len(perturbation)) as the implicit
-		zero map of the correct shape - matches ChainComplex.differential's padding convention.
+		delta_{i+1}: X_{i+1} -> X_i, the zero map for i outside the given perturbation, as ChainComplex.differential.
+
+		PARAMETERS
+			i (int): degree of the target
+		RETURN
+			delta (Morphism): the perturbation in that degree
 		"""
 		if 0 <= i < len(self.perturbation):
 			return self.perturbation[i]
@@ -38,13 +88,14 @@ class Perturbation(Object):
 
 	def _small_perturbation(self):
 		"""
-		Checks that the perturbation is small, i.e. (1-delta*h) is invertible. This is always the case if the length of the chain complex is finite.
+		Placeholder for checking that 1 - delta h is invertible, which always holds for chain complexes of finite length.
 		"""
 		pass
 
 	def _compute_sigma(self):
 		"""
-		If the perturbation is small, it computes the inverse (1-delta*h)^{-1}: sigma_{i+1} = sum_{k=0}^{infinity} (delta*h)^k * delta_{i+1}: X_{i+1} -> X_i.
+		Computes sigma_{i+1} = sum_k (delta h)^k delta_{i+1}: X_{i+1} -> X_i, stopping once the terms vanish. Raises a
+		ValueError if they do not vanish within 100 iterations.
 		"""
 		self._small_perturbation()
 		X = self.homotopySection.section.source
@@ -67,7 +118,7 @@ class Perturbation(Object):
 
 	def _apply_hpl(self):
 		"""
-		Applies the homological perturbation lemma and computes the perturbed data.
+		Applies the homological perturbation lemma, storing the perturbed homotopy section in perturbedHomotopySection.
 		"""
 		projection = self.homotopySection.section
 		inclusion = self.homotopySection.retraction
@@ -117,27 +168,3 @@ class Perturbation(Object):
 		self.perturbedHomotopySection = type(self.homotopySection)(
 			perturbedProjection, perturbedInclusion, perturbedHomotopy
 		)
-
-	@property
-	def projection(self):
-		return self.homotopySection.section
-
-	@property
-	def inclusion(self):
-		return self.homotopySection.retraction
-
-	@property
-	def homotopy(self):
-		return self.homotopySection.homotopy
-
-	@property
-	def pProjection(self):
-		return self.perturbedHomotopySection.section
-
-	@property
-	def pInclusion(self):
-		return self.perturbedHomotopySection.retraction
-
-	@property
-	def pHomotopy(self):
-		return self.perturbedHomotopySection.homotopy
