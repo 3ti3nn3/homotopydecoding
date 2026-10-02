@@ -974,6 +974,31 @@ def color_logical_horizontal(xSize: int, ySize: int):
     return np.concatenate([poly_to_vectorspacef2(L), poly_to_vectorspacef2(R)])
 
 
+def ccConeTOccCoker(distance: int): 
+    """
+    Homotopy section from the mapping cone of the measurement of a color code logical,, cone(f: A -> cc), to the cokernel
+    coker(f: A -> cc). 
+
+    PARAMETERS
+        distance (int): distance of the color code
+    RETURNS
+        homSec (HomotopySectionRetraction): cone(f) -> coker(f)
+        X (Grid): grid of the mapping cone
+    """
+    cc = ColorCode(distance, distance).complex
+    logOp = color_logical_horizontal(distance, distance)
+    f = hom_measurement(cc, logOp)
+
+    assert mod2.kernel(f.morphism(0).morphism).shape[0] == 0 and mod2.kernel(f.morphism(1).morphism).shape[0] == 0, "f is assumed to be injective"
+    
+    X = build_mapping_cone_grid(f)
+    
+    sdrPert = X.apply_hpl()
+    homSec = sdrPert.perturbedHomotopySection 
+
+    return homSec, X
+
+
 def ccConeTOtcNoAuxCone(distance: int):
     """
     Homotopy section from the mapping cone of the measurement of a color code logical, cone(f: A -> cc), to the mapping
