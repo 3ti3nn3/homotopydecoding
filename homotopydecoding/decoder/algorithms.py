@@ -376,7 +376,8 @@ class BPRelay(Decoder):
 			alpha (float): min-sum check-to-variable message scaling factor; None (the default)
 				omits the argument and defers to relay_bp's own choice
 		"""
-		pcm = csr_matrix(pcm)
+		pcm = csr_matrix(pcm, copy=True)
+		pcm.sort_indices()  # relay_bp panics on unsorted indices, e.g. from perturbed homotopy sections
 		errorPriors = np.full(pcm.shape[1], probability, dtype=np.float64)
 		relayKwargs = {}
 		if gamma_dist_interval is not None:

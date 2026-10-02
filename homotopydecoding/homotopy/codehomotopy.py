@@ -862,6 +862,17 @@ def build_mapping_cone_grid(f: ChainMorphism):
         (3, 1): [A.chain(0), f.morphism(0), 0, 0, 0]
     }
 
+    if len(Q.chains) == 4 and Q.chain(0).dimension == 0:
+        grid = {
+            (2, 3): [Q.chain(3), 0, Q.differential(2), 0, 0],
+            (2, 2): [Q.chain(2), 0, Q.differential(1), 0, 0],
+            (2, 1): [Q.chain(1), 0, Q.differential(0), 0, 0],
+            (2, 0): [Q.chain(0), 0, 0, 0, 0],
+            (3, 2): [A.chain(2), f.morphism(2), A.differential(1), 0, 0], 
+            (3, 1): [A.chain(1), f.morphism(1), A.differential(0), 0, 0], 
+            (3, 0): [A.chain(0), f.morphism(0), 0, 0, 0], 
+        }
+
     return Grid(grid)
 
 
@@ -898,6 +909,47 @@ def hom_measurement(q: ChainComplex, logOp: np.ndarray = None) -> ChainMorphism:
     f0 = VectorSpaceMorphismF2(A0, q.chain(0), np.eye(q.chain(0).dimension)[:, suppImageLogOp])
     f1 = VectorSpaceMorphismF2(A1, q.chain(1), np.eye(q.chain(1).dimension)[:, suppLogOp])
     f = ChainMorphism(A, q, [f0, f1])
+
+    return f
+
+
+def hom_measurement_gauged(q: ChainComplex, logOp: np.ndarray = None) -> ChainMorphism:
+    """
+    The attaching chain map of Williamoon's protocol to measure logical operator L, from the auxiliary system A to Q.
+
+    PARAMETERS
+        q (ChainComplex): quantum code complex
+        logOp (np.ndarray | None): representative of the logical operator, shape (dim(q.chain(1)),), the first basis
+            vector of homology_inclusion(1) if None
+    RETURN
+        f (ChainMorphism): A -> Q
+    """
+    pcm = q.differential(0).morphism.toarray()
+
+    if logOp is None:
+        logOp = q.homology_inclusion(1).morphism.transpose().toarray()[0]
+    dimA1 = len(np.nonzero(logOp)[0])
+    suppLogOp = np.nonzero(logOp)[0]
+
+    imageLogOp = pcm @ logOp
+    assert not (imageLogOp % 2).any(), "logOp must commute with all checks (even overlaps)"
+    dimA0 = len(np.nonzero(imageLogOp)[0])
+    suppImageLogOp = np.nonzero(imageLogOp)[0]
+    pcmRes = pcm[np.ix_(suppImageLogOp, suppLogOp)]
+    flux = mod2.kernel(pcmRes.transpose()).toarray()
+    dimAm1 = flux.shape[0]
+
+    A0 = VectorSpaceF2(dimA0)
+    A1 = VectorSpaceF2(dimA1)
+    Am1 = VectorSpaceF2(dimAm1)
+
+    A = ChainComplex([Am1, A0, A1], [VectorSpaceMorphismF2(A0, Am1, flux), VectorSpaceMorphismF2(A1, A0, pcmRes)])
+    qShifted = q.shift(1)
+
+    fm1 = VectorSpaceMorphismF2.zero(source=Am1)
+    f0 = VectorSpaceMorphismF2(A0, q.chain(0), np.eye(q.chain(0).dimension)[:, suppImageLogOp])
+    f1 = VectorSpaceMorphismF2(A1, q.chain(1), np.eye(q.chain(1).dimension)[:, suppLogOp])
+    f = ChainMorphism(A, qShifted, [fm1, f0, f1])
 
     return f
 
@@ -1235,9 +1287,9 @@ def grossmcTOcoker():
     """
     gross = GrossCode()
     logOp = gross_logical_gh()
-    f = hom_measurement(gross.complex, logOp)
+    f = hom_measurement_gauged(gross.complex, logOp)
 
-    assert mod2.kernel(f.morphism(0).morphism).shape[0] == 0 and mod2.kernel(f.morphism(1).morphism).shape[0] == 0, "f is assumed to be injective"
+    assert mod2.kernel(f.morphism(1).morphism).shape[0] == 0 and mod2.kernel(f.morphism(2).morphism).shape[0] == 0, "f is assumed to be injective"
 
     X = build_mapping_cone_grid(f)
     

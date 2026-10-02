@@ -243,7 +243,7 @@ class ChainComplex(Object):
 
     def shift(self, n: int) -> ChainComplex:
         """
-        Shifts the complex up by prepending a zero chain.
+        Shifts the complex up by prepending n zero chains.
 
         PARAMETERS
             n (int): number of degrees to shift by
@@ -252,10 +252,11 @@ class ChainComplex(Object):
         """
         morphismCls = self._morphism_class()
 
-        chains = [type(self.chains[0]).zero()] + self.chains
-        differenetials = morphismCls.zero(chains[1], chains[0]) + self.differentials
+        zero = type(self.chains[0]).zero()
+        chains = [zero] * n + self.chains
+        differentials = [morphismCls.zero(chains[i + 1], chains[i]) for i in range(n)] + self.differentials
 
-        return ChainComplex(chains, differenetials)
+        return ChainComplex(chains, differentials)
 
     # homology
     def cycles(self, i: int):
