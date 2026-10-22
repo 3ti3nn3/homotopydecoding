@@ -690,6 +690,23 @@ class ChainMorphism(Morphism):
         morphisms = [self.morphism(i) for i in range(low, high)]
         return ChainMorphism(source, target, morphisms)
 
+    def shift(self, n: int) -> ChainMorphism:
+        """
+        Shifts the chain map up by prepending n zero maps, between the shifted source and target.
+
+        PARAMETERS
+            n (int): number of degrees to shift by
+        RETURN
+            shifted (ChainMorphism): the shifted chain map
+        """
+        morphismCls = self._morphism_class()
+
+        source = self.source.shift(n)
+        target = self.target.shift(n)
+        morphisms = [morphismCls.zero(source.chain(i), target.chain(i)) for i in range(n)] + self.morphisms
+
+        return ChainMorphism(source, target, morphisms)
+
     def dual(self) -> ChainMorphism:
         """
         The dual chain map, which requires source and target of the same length.

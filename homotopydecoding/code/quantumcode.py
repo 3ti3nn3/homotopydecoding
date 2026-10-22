@@ -166,6 +166,30 @@ class QuantumTensorOneChain(Code):
         return f"Q (x) C_0 code [[{self.n}, {self.k}, {self.d}]]"
 
 
+def css_complex_from_mtx(hxPath, hzPath):
+    """
+    Reads the parity check matrices of a CSS code from MatrixMarket files and builds its chain complex.
+
+    PARAMETERS
+        hxPath (Path): file of the X-check matrix Hx
+        hzPath (Path): file of the Z-check matrix Hz
+    RETURN
+        complex (ChainComplex): the chain complex C_2 --Hz^T--> C_1 --Hx--> C_0
+    """
+    Hx = csr_matrix(mmread(hxPath)).astype(int)
+    Hz = csr_matrix(mmread(hzPath)).astype(int)
+    Hx.data %= 2
+    Hz.data %= 2
+    Hx.eliminate_zeros()
+    Hz.eliminate_zeros()
+    if ((Hx @ Hz.T).data % 2).any():
+        raise ValueError("Hx and Hz do not commute, so they do not define a CSS code.")
+
+    # X- and Z-checks enter the chain complex C_2 --Hz^T--> C_1 --Hx--> C_0 symmetrically
+    C0, C1, C2 = VectorSpaceF2(Hx.shape[0]), VectorSpaceF2(Hx.shape[1]), VectorSpaceF2(Hz.shape[0])
+    return ChainComplex([C0, C1, C2], [VectorSpaceMorphismF2(C1, C0, Hx), VectorSpaceMorphismF2(C2, C1, Hz.transpose().tocsr())])
+
+
 class QTannerCode(Code):
     """
     A quantum Tanner code of the qtanner-search database (https://aleverrier.github.io/qtanner-search/best_codes/),
@@ -190,21 +214,10 @@ class QTannerCode(Code):
         info = self._lookup(codeId, track, n=n, k=k, d_ub=d, group=group)
         codeId = info["code_id"]
         folder = self.dataDir / info["track"]
-        Hx = csr_matrix(mmread(folder / f"{codeId}__Hx.mtx")).astype(int)
-        Hz = csr_matrix(mmread(folder / f"{codeId}__Hz.mtx")).astype(int)
-        Hx.data %= 2
-        Hz.data %= 2
-        Hx.eliminate_zeros()
-        Hz.eliminate_zeros()
-        if ((Hx @ Hz.T).data % 2).any():
-            raise ValueError("Hx and Hz do not commute, so they do not define a CSS code.")
-
-        # X- and Z-checks enter the chain complex C_2 --Hz^T--> C_1 --Hx--> C_0 symmetrically
-        C0, C1, C2 = VectorSpaceF2(Hx.shape[0]), VectorSpaceF2(Hx.shape[1]), VectorSpaceF2(Hz.shape[0])
-        complex = ChainComplex([C0, C1, C2], [VectorSpaceMorphismF2(C1, C0, Hx), VectorSpaceMorphismF2(C2, C1, Hz.transpose().tocsr())])
+        complex = css_complex_from_mtx(folder / f"{codeId}__Hx.mtx", folder / f"{codeId}__Hz.mtx")
         self.codeId = codeId
         self.group = info["group"]
-        super().__init__(Hx.shape[1], int(info["k"]), int(info["d_ub"]), 1, complex)
+        super().__init__(complex.chain(1).dimension, int(info["k"]), int(info["d_ub"]), 1, complex)
 
     # lookup in the local copy of the database
     @classmethod
@@ -253,6 +266,50 @@ class QTannerCode(Code):
             repr (str): name, parameters and group of the code
         """
         return f"qTanner code [[{self.n}, {self.k}, <={self.d}]] ({self.group})"
+
+
+class LiftedProductCode(Code):
+    """
+    A lifted product code of Raveendran et al., "Finite rate QLDPC-GKP coding scheme that surpasses the CSS Hamming
+    bound" (Quantum 6, 767 (2022)), Tables 1 and 2, read from the parity check matrices in code/liftedproduct_data.
+    Its distance is the upper bound reported in the paper.
+    """
+    dataDir = Path(__file__).parent / "liftedproduct_data"
+
+    # circulant size L -> (family, file index, k, distance upper bound)
+    table = {
+        7: ("04", 1, 19, 10),
+        9: ("04", 2, 21, 12),
+        17: ("04", 3, 29, 18),
+        19: ("04", 4, 31, 20),
+        16: ("118", 1, 80, 12),
+        21: ("118", 2, 100, 16),
+        30: ("118", 3, 136, 20),
+    }
+
+    def __init__(self, L):
+        """
+        Loads the stored code of circulant size L.
+
+        PARAMETERS
+            L (int): circulant (lift) size, 7, 9, 17, 19 for the LP04 family and 16, 21, 30 for the LP118 family
+        """
+        if L not in self.table:
+            raise ValueError(f"No stored lifted product code with L = {L}, available: {sorted(self.table)}.")
+        family, index, k, d = self.table[L]
+        prefix = f"LP_{family}_{index}"
+        complex = css_complex_from_mtx(self.dataDir / f"{prefix}_hx.mtx", self.dataDir / f"{prefix}_hz.mtx")
+        self.L = L
+        self.family = f"LP{family}"
+        super().__init__(complex.chain(1).dimension, k, d, 1, complex)
+
+    # representation
+    def __repr__(self):
+        """
+        RETURN
+            repr (str): name, parameters and family of the code
+        """
+        return f"Lifted product code [[{self.n}, {self.k}, <={self.d}]] ({self.family}, L={self.L})"
 
 
 class ToricCodeFamily(CodeFamily):

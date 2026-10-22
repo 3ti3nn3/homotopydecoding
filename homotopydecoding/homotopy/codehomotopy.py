@@ -1028,7 +1028,7 @@ def color_logical_horizontal(xSize: int, ySize: int):
 
 def ccConeTOccCoker(distance: int): 
     """
-    Homotopy section from the mapping cone of the measurement of a color code logical,, cone(f: A -> cc), to the cokernel
+    Homotopy section from the mapping cone of the measurement of a color code logical, cone(f: A -> cc), to the cokernel
     coker(f: A -> cc). 
 
     PARAMETERS
