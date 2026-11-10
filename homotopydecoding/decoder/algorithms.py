@@ -310,7 +310,7 @@ class BPOSD(Decoder):
 	"""
 	Belief propagation decoder with ordered statistics decoding, based on ldpc's BpOsdDecoder.
 	"""
-	def __init__(self, pcm, probability, bp_method='minimum_sum', ms_scaling_factor=1, max_iter=200, schedule='parallel',
+	def __init__(self, pcm, probability, bp_method='minimum_sum', ms_scaling_factor=0.9, max_iter=200, schedule='parallel',
 			osd_method='OSD_CS', osd_order=0):
 		"""
 		Compiles the BP-OSD decoder of pcm.

@@ -64,6 +64,9 @@ PGF_LABEL_POS = {
 PGF_COLORS = ["0B3D91", "F2811D", "E6007E", "8E24AA", "009E73", "56B4E9", "F0E442", "000000"]
 PGF_MARKS = ["*", "square*", "triangle*", "diamond*", "pentagon*", "star", "otimes*", "oplus*"]
 
+# default opacity of the grey band showing the uncertainty of a mark (e.g. the threshold), see _pgf_mark
+PGF_MARK_OPACITY = 0.12
+
 
 # reading the experiment summaries
 def summary_data(path: str, min_failures: int, min_distance: int, max_distances: int):
@@ -453,7 +456,7 @@ def _pgf_plots(curves: dict[str, str], index: dict[str, int], mark_size: str, li
     return lines
 
 
-def _pgf_mark(x: float, error: float | None = None, y: float = 1):
+def _pgf_mark(x: float, error: float | None = None, y: float = 1, opacity: float = PGF_MARK_OPACITY):
     """
     A dashed vertical line over the full height of the axis at x, with a shaded band of half width error around it.
 
@@ -462,6 +465,7 @@ def _pgf_mark(x: float, error: float | None = None, y: float = 1):
         error (float | None): half width of the band, None or 0 for no band
         y (float): any y within the plotted range of the axis, only to make the coordinate valid (pgfplots overflows
             for a y far outside the range)
+        opacity (float): opacity of the grey band, lower is lighter
     RETURN
         lines (list[str]): the \\fill and \\draw commands
     """
@@ -482,7 +486,7 @@ def _pgf_mark(x: float, error: float | None = None, y: float = 1):
 
     lines = []
     if error:
-        lines.append(rf"\fill[black, fill opacity=0.12] {bottom(x - error)} rectangle {top(x + error)};")
+        lines.append(rf"\fill[black, fill opacity={opacity}] {bottom(x - error)} rectangle {top(x + error)};")
     lines.append(rf"\draw[dashed, black!70] {bottom(x)} -- {top(x)};")
 
     return lines
@@ -637,7 +641,7 @@ def _pgf_params_legend(cfg: dict, params: dict | None, mark: float | None, name:
     return legend_style, axis_lines, after_lines
 
 
-def _pgf_inset_axis(cfg: dict, inset: dict[str, str], index: dict[str, int], line: bool, mark: float | None, mark_error: float | None, at: str):
+def _pgf_inset_axis(cfg: dict, inset: dict[str, str], index: dict[str, int], line: bool, mark: float | None, mark_error: float | None, at: str, mark_opacity: float = PGF_MARK_OPACITY):
     """
     The axis of a detail plot (linear, no labels, no legend) as a miniature with its bottom right corner at the anchor at.
 
@@ -649,6 +653,7 @@ def _pgf_inset_axis(cfg: dict, inset: dict[str, str], index: dict[str, int], lin
         mark (float | None): probability to mark by a dashed line, None for none
         mark_error (float | None): half width of the shaded band around the mark
         at (str): tikz anchor of the bottom right corner, e.g. "main.south east"
+        mark_opacity (float): opacity of the grey band of mark_error around the mark, lower is lighter
     RETURN
         lines (list[str]): "\\begin{axis}[" up to "\\end{axis}"
     """
@@ -664,7 +669,7 @@ def _pgf_inset_axis(cfg: dict, inset: dict[str, str], index: dict[str, int], lin
     if mark is not None:
         if not x_min <= mark <= x_max:
             raise ValueError(f"mark={mark} is outside the range [{x_min}, {x_max}] of the miniature")
-        inset_mark_lines = _pgf_mark(mark, mark_error, y=max(inset_ys))
+        inset_mark_lines = _pgf_mark(mark, mark_error, y=max(inset_ys), opacity=mark_opacity)
 
     return [
         r"\begin{axis}[",
@@ -685,7 +690,7 @@ def _pgf_inset_axis(cfg: dict, inset: dict[str, str], index: dict[str, int], lin
     ]
 
 
-def _pgf_inset_picture(cfg: dict, curves: dict[str, str], inset: dict[str, str], xlabel: str, ylabel: str, line: bool, mark: float | None, mark_error: float | None, name: str = "main", params: dict | None = None):
+def _pgf_inset_picture(cfg: dict, curves: dict[str, str], inset: dict[str, str], xlabel: str, ylabel: str, line: bool, mark: float | None, mark_error: float | None, name: str = "main", params: dict | None = None, mark_opacity: float = PGF_MARK_OPACITY):
     """
     The body of an inset plot: a logarithmic scan plot with its detail plot as a miniature in the bottom right corner.
 
@@ -700,6 +705,7 @@ def _pgf_inset_picture(cfg: dict, curves: dict[str, str], inset: dict[str, str],
         mark_error (float | None): half width of the shaded band around the mark
         name (str): tikz name of the scan axis, distinct per panel
         params (dict | None): fit parameters for the box above the legend, see _pgf_params_legend
+        mark_opacity (float): opacity of the grey band of mark_error around the mark, lower is lighter
     RETURN
         lines (list[str]): the body of the tikzpicture
     """
@@ -712,7 +718,7 @@ def _pgf_inset_picture(cfg: dict, curves: dict[str, str], inset: dict[str, str],
             raise ValueError(f"mark={mark} is outside the range [{min(xs)}, {max(xs)}] of the plot")
         # the anchor y has to lie within each axis' own plotted range (see _pgf_mark), which differs between
         # the logarithmic main axis and the linear inset, so the two axes need their own mark lines
-        main_mark_lines = _pgf_mark(mark, mark_error, y=max(ys))
+        main_mark_lines = _pgf_mark(mark, mark_error, y=max(ys), opacity=mark_opacity)
     elif mark_error is not None:
         raise ValueError("mark_error needs mark")
 
@@ -725,11 +731,11 @@ def _pgf_inset_picture(cfg: dict, curves: dict[str, str], inset: dict[str, str],
         *main_mark_lines,
         r"\end{axis}",
         *after_legend_lines,
-        *_pgf_inset_axis(cfg, inset, index, line, mark, mark_error, f"{name}.south east"),
+        *_pgf_inset_axis(cfg, inset, index, line, mark, mark_error, f"{name}.south east", mark_opacity),
     ]
 
 
-def write_pgf_inset_plot(curves: dict[str, str] | list[str], inset: dict[str, str] | list[str], out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", line: bool = True, mark: float | None = None, mark_error: float | None = None, params: dict | None = None):
+def write_pgf_inset_plot(curves: dict[str, str] | list[str], inset: dict[str, str] | list[str], out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", line: bool = True, mark: float | None = None, mark_error: float | None = None, params: dict | None = None, mark_opacity: float = PGF_MARK_OPACITY):
     """
     Writes a pgfplots figure of the scan plot (logarithmic) with the detail plot (linear) as a miniature in its
     bottom right corner. The colour of a distance is the same in both, the document needs as write_pgf_plot.
@@ -747,6 +753,7 @@ def write_pgf_inset_plot(curves: dict[str, str] | list[str], inset: dict[str, st
         mark_error (float | None): half width of the shaded band around the mark
         params (dict | None): fit parameters {"pT": (value, error), "nu": (value, error)} in a box above the
             legend, None for none
+        mark_opacity (float): opacity of the grey band of mark_error around the mark, lower is lighter
     RETURN
         out_path (str): the written tex file
     """
@@ -759,7 +766,8 @@ def write_pgf_inset_plot(curves: dict[str, str] | list[str], inset: dict[str, st
     curves = _pgf_curves(curves)
     inset = _pgf_curves(inset)
 
-    picture = _pgf_inset_picture(cfg, curves, inset, xlabel, ylabel, line, mark, mark_error, params=params)
+    picture = _pgf_inset_picture(cfg, curves, inset, xlabel, ylabel, line, mark, mark_error, params=params,
+                                  mark_opacity=mark_opacity)
 
     with open(out_path, "w") as file:
         file.write("\n".join(_pgf_wrap(picture, cfg, out_path)))
@@ -767,7 +775,7 @@ def write_pgf_inset_plot(curves: dict[str, str] | list[str], inset: dict[str, st
     return out_path
 
 
-def write_pgf_double_inset_plot(panels: list[dict], out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", line: bool = True):
+def write_pgf_double_inset_plot(panels: list[dict], out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", line: bool = True, mark_opacity: float = PGF_MARK_OPACITY):
     """
     Writes a pgfplots figure with two panels, each an inset plot as write_pgf_inset_plot.
 
@@ -779,6 +787,7 @@ def write_pgf_double_inset_plot(panels: list[dict], out_path: str, size: str = "
         xlabel (str): label of the x-axis of both panels
         ylabel (str): label of the y-axis of both panels
         line (bool): connect the points of a curve by a line if True, only markers if False
+        mark_opacity (float): opacity of the grey band of mark_error around the mark, lower is lighter
     RETURN
         out_path (str): the written tex file
     """
@@ -803,7 +812,7 @@ def write_pgf_double_inset_plot(panels: list[dict], out_path: str, size: str = "
 
     pictures = [
         _pgf_inset_picture(cfg, _pgf_curves(panel["curves"]), _pgf_curves(panel["inset"]), xlabel, ylabel, line,
-                            *panel_mark(panel), params=panel.get("params"))
+                            *panel_mark(panel), params=panel.get("params"), mark_opacity=mark_opacity)
         for panel in panels
     ]
 
@@ -823,7 +832,7 @@ def write_pgf_double_inset_plot(panels: list[dict], out_path: str, size: str = "
 
 
 # data plot next to the collapsed plot of the threshold fit
-def write_pgf_collapse_plot(curves: dict[str, str] | list[str], collapse: dict, out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", collapse_xlabel: str = r"$(p - p_t)\,d^{1/\nu}$", line: bool = True, log: bool = False, mark: float | None = None, mark_error: float | None = None, inset: dict[str, str] | list[str] | None = None, label_pos: str = "south east", xticks: list[float] | None = None):
+def write_pgf_collapse_plot(curves: dict[str, str] | list[str], collapse: dict, out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", collapse_xlabel: str = r"$(p - p_t)\,d^{1/\nu}$", line: bool = True, log: bool = False, mark: float | None = None, mark_error: float | None = None, inset: dict[str, str] | list[str] | None = None, label_pos: str = "south east", xticks: list[float] | None = None, mark_opacity: float = PGF_MARK_OPACITY):
     """
     Writes a pgfplots figure with two panels, the data near the threshold and the collapsed plot with the fit and
     its parameters. The document additionally needs \\usepgfplotslibrary{groupplots}.
@@ -844,6 +853,7 @@ def write_pgf_collapse_plot(curves: dict[str, str] | list[str], collapse: dict, 
         inset (dict[str, str] | list[str] | None): csv files of a miniature in the left/top plot, None for none
         label_pos (str): corner of the collapsed plot for the fit label, key of PGF_LABEL_POS
         xticks (list[float] | None): x ticks of the left/top plot, None for pgfplots' automatic ones
+        mark_opacity (float): opacity of the grey band of mark_error around the mark, lower is lighter
     RETURN
         out_path (str): the written tex file
     """
@@ -866,13 +876,13 @@ def write_pgf_collapse_plot(curves: dict[str, str] | list[str], collapse: dict, 
     index = _pgf_index(curves)
 
     # the inset is its own axis on top of the groupplot, anchored to the left/top subplot (group c1r1)
-    inset_lines = [] if inset is None else _pgf_inset_axis(cfg, _pgf_curves(inset), index, line, mark, mark_error, "group c1r1.south east")
+    inset_lines = [] if inset is None else _pgf_inset_axis(cfg, _pgf_curves(inset), index, line, mark, mark_error, "group c1r1.south east", mark_opacity)
 
     mark_lines = []
     if mark is not None:
         if not min(xs) <= mark <= max(xs):
             raise ValueError(f"mark={mark} is outside the range [{min(xs)}, {max(xs)}] of the plot")
-        mark_lines = _pgf_mark(mark, mark_error, y=max(ys))
+        mark_lines = _pgf_mark(mark, mark_error, y=max(ys), opacity=mark_opacity)
     elif mark_error is not None:
         raise ValueError("mark_error needs mark")
 
@@ -941,7 +951,7 @@ def write_pgf_collapse_plot(curves: dict[str, str] | list[str], collapse: dict, 
     return out_path
 
 
-def write_pgf_inset_collapse_plot(curves: dict[str, str] | list[str], inset: dict[str, str] | list[str], collapse: dict, out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", collapse_xlabel: str = r"$(p - p_t)\,d^{1/\nu}$", line: bool = True, mark: float | None = None, mark_error: float | None = None, label_pos: str = "south east", xticks: list[float] | None = None):
+def write_pgf_inset_collapse_plot(curves: dict[str, str] | list[str], inset: dict[str, str] | list[str], collapse: dict, out_path: str, size: str = "full", xlabel: str = r"$p$", ylabel: str = r"$p_l$", collapse_xlabel: str = r"$(p - p_t)\,d^{1/\nu}$", line: bool = True, mark: float | None = None, mark_error: float | None = None, label_pos: str = "south east", xticks: list[float] | None = None, mark_opacity: float = PGF_MARK_OPACITY):
     """
     Writes write_pgf_collapse_plot with a logarithmic scan plot and the detail plot as its miniature in the left/top panel.
 
@@ -960,8 +970,9 @@ def write_pgf_inset_collapse_plot(curves: dict[str, str] | list[str], inset: dic
         mark_error (float | None): half width of the shaded band around the mark
         label_pos (str): corner of the collapsed plot for the fit label, key of PGF_LABEL_POS
         xticks (list[float] | None): x ticks of the scan plot, None for pgfplots' automatic ones
+        mark_opacity (float): opacity of the grey band of mark_error around the mark, lower is lighter
     RETURN
         out_path (str): the written tex file
     """
     return write_pgf_collapse_plot(curves, collapse, out_path, size=size, xlabel=xlabel, ylabel=ylabel, collapse_xlabel=collapse_xlabel,
-                                   line=line, log=True, mark=mark, mark_error=mark_error, inset=inset, label_pos=label_pos, xticks=xticks)
+                                   line=line, log=True, mark=mark, mark_error=mark_error, inset=inset, label_pos=label_pos, xticks=xticks, mark_opacity=mark_opacity)

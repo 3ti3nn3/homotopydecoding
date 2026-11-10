@@ -291,7 +291,7 @@ def threshold_plot_scan(probabilities: list[float], distances: list[int], failur
                 \usepackage{braket}
                 \usepackage{esvect}
                 \usepackage{xcolor}
-                \input{/Users/etiennestock/research/decodingequivalences/script/general/notation.tex}
+                \input{/Users/etiennestock/research/decodingequivalences/thesis/general/notation.tex}
             """,
         })
     except:
@@ -369,7 +369,7 @@ def threshold_plot_detail(probabilities: list[float], distances: list[int], fail
                 \usepackage{braket}
                 \usepackage{esvect}
                 \usepackage{xcolor}
-                \input{/Users/etiennestock/research/decodingequivalences/script/general/notation.tex}
+                \input{/Users/etiennestock/research/decodingequivalences/thesis/general/notation.tex}
             """,
         })
     except:
@@ -509,7 +509,7 @@ def absolute_value_scan(probabilities: list[float], distances: list[int], method
                 \usepackage{braket}
                 \usepackage{esvect}
                 \usepackage{xcolor}
-                \input{/Users/etiennestock/research/decodingequivalences/script/general/notation.tex}
+                \input{/Users/etiennestock/research/decodingequivalences/thesis/general/notation.tex}
             """,
         })
     except:

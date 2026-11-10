@@ -117,7 +117,7 @@ def tchammingdualTOtc(distance: int):
         homSec (HomotopySectionRetraction): TC (x) Hamming^* -> TC (x) H(Hamming^*)
     """
     tc = ToricCode(distance, distance)
-    hammingT = Code.from_complex(HammingCode().complex.dual(), HammingCode().distance)
+    hammingT = Code.from_complex(HammingCode().complex.dual(), HammingCode().d)
 
     return qcTOq(tc, hammingT)
 
