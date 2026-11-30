@@ -815,11 +815,11 @@ def ccTOtcAux(distance: int):
     return f, fInv
 
 
-# fault complex of the color code -> fault complexes of two toric codes
+# fault complex for stability experiment of the color code -> fault complexes of two toric codes
 def ftccTOfttc(distance: int):
     """
     Homotopy section from the fault complex of the color code to the fault complexes of two toric codes, the tensor
-    product of ccTOtc with the identity on the dual repetition code.
+    product of ccTOtc with the identity on the repetition code.
 
     PARAMETERS
         distance (int): lattice size of the color code/toric code, half the length of the repetition code
@@ -839,6 +839,32 @@ def ftccTOfttc(distance: int):
     ftccTOfttcGreen = ccTOtcGreen.otimes(repId)
 
     return homSec, ftccTOfttcBlue, ftccTOfttcGreen
+
+
+# fault complex for a memory experiment of the color code -> fault complexes of two toric codes
+def memftccTOfttc(distance: int):
+    """
+    Homotopy section from the fault complex for a memory experiment of the color code to the fault 
+    complexes of two toric codes, the tensor product of ccTOtc with the identity on the dual repetition code.
+
+    PARAMETERS
+        distance (int): lattice size of the color code/toric code, length of the repetition code
+    RETURN
+        homSec (HomotopySectionRetraction): homotopy section between the fault complexes
+        ftccTOfttcBlue (ChainMorphism): projection onto the first toric code fault complex
+        ftccTOfttcGreen (ChainMorphism): projection onto the second toric code fault complex
+    """
+    rep = RepititionCode(distance).complex
+    repTId = ChainMorphism.identity(rep).dual()
+    repTHom = HomotopySectionRetraction.zero(repTId, repTId)
+
+    ccTOtcHomSec, ccTOtcBlue, ccTOtcGreen = ccTOtc(distance)
+
+    homSec = ccTOtcHomSec.otimes(repTHom)
+    memftccTOfttcBlue = ccTOtcBlue.otimes(repTId)
+    memftccTOfttcGreen = ccTOtcGreen.otimes(repTId)
+
+    return homSec, memftccTOfttcBlue, memftccTOfttcGreen
 
 
 # mapping cones as grids
