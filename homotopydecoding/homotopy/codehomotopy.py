@@ -842,19 +842,22 @@ def ftccTOfttc(distance: int):
 
 
 # fault complex for a memory experiment of the color code -> fault complexes of two toric codes
-def memftccTOfttc(distance: int):
+def memftccTOfttc(distance: int, length: int = None):
     """
     Homotopy section from the fault complex for a memory experiment of the color code to the fault 
     complexes of two toric codes, the tensor product of ccTOtc with the identity on the dual repetition code.
 
     PARAMETERS
-        distance (int): lattice size of the color code/toric code, length of the repetition code
+        distance (int): lattice size of the color code/toric code
+        length (int): length of the repetition code, defaults to distance
     RETURN
         homSec (HomotopySectionRetraction): homotopy section between the fault complexes
         ftccTOfttcBlue (ChainMorphism): projection onto the first toric code fault complex
         ftccTOfttcGreen (ChainMorphism): projection onto the second toric code fault complex
     """
-    rep = RepititionCode(distance).complex
+    if length is None:
+        length = distance
+    rep = RepititionCode(length).complex
     repTId = ChainMorphism.identity(rep).dual()
     repTHom = HomotopySectionRetraction.zero(repTId, repTId)
 
