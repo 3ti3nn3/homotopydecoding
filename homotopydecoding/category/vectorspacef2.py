@@ -1,6 +1,6 @@
 from __future__ import annotations
 import numpy as np
-from .category import *
+from .category import Morphism, Object
 from ldpc import mod2
 from scipy.sparse import csr_matrix, eye, block_diag, kron, vstack
 from .. import toolbox

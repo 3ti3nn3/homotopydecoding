@@ -1,5 +1,5 @@
 from __future__ import annotations
-from .category import *
+from .category import Morphism, Object
 from ldpc import mod2
 from scipy.sparse import csr_matrix, eye, kron, vstack
 from .vectorspacef2 import VectorSpaceF2, VectorSpaceMorphismF2
@@ -1032,7 +1032,6 @@ class ChainMorphism(Morphism):
             homEquiv (HomotopySectionRetraction): the perturbed homotopy section of the grid
             X (Grid): the grid
         """
-        from ..homotopy.homotopy import HomotopyEquivalence
         from ..homotopy.grid import Grid
 
         C = self.source

@@ -12,13 +12,6 @@ dependencies = [
     "scipy>=1.13.1",
     "sympy>=1.14.0",
     "ldpc>=2.3.9",
-]
-
-[project.optional-dependencies]
-sims = [
-    "matplotlib>=3.9.4",
-    "joblib>=1.5.3",
-    "sinter>=1.16.0",
     "pymatching>=2.4.0",
     "stim>=1.16.0",
     "tesseract-decoder",
@@ -29,4 +22,4 @@ sims = [
 find = {}
 
 [tool.setuptools.package-data]
-"homotopydecoding.code" = ["qtanner_data/*.csv", "qtanner_data/*/*.mtx"]
+"homotopydecoding.code" = ["qtanner_data/*.csv", "qtanner_data/*/*.mtx", "liftedproduct_data/*.mtx"]

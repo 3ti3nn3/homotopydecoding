@@ -1,5 +1,5 @@
 from __future__ import annotations
-from .category import *
+from .category import Morphism, Object
 import sympy
 from .vectorspacef2 import VectorSpaceF2, VectorSpaceMorphismF2
 from .. import toolbox

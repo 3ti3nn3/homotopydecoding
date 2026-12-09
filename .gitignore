@@ -6,3 +6,4 @@ build/
 dist/
 .DS_Store
 pgf_test_output/
+homotopydecoding/paper/
