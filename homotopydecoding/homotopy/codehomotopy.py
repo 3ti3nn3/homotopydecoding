@@ -3,14 +3,14 @@ import numpy as np
 from ldpc import mod2
 import scipy.sparse as sp
 
-from ..category.laurentring import *
-from ..category.chaincomplex import *
-from ..category.vectorspacef2 import *
-from .grid import *
-from .homotopy import *
+from ..category.laurentring import LaurentRing, LaurentRingMorphism
+from ..category.chaincomplex import ChainComplex, ChainMorphism
+from ..category.vectorspacef2 import VectorSpaceF2, VectorSpaceMorphismF2
+from .grid import Grid
+from .homotopy import HomotopySectionRetraction
 from ..code.codes import Code
 from ..code.quantumcode import ToricCode, ColorCode, GrossCode
-from ..code.classiccode import RepititionCode, HammingCode
+from ..code.classiccode import RepetitionCode, HammingCode
 
 
 # quantum code tensor classical code -> homology of the quantum code tensor classical code
@@ -47,7 +47,7 @@ def fttcTOrep(distance: int, length: int):
         homSec (HomotopySectionRetraction): TC (x) Rep -> H(TC) (x) Rep
     """
     tc = ToricCode(distance, distance)
-    rep = RepititionCode(length)
+    rep = RepetitionCode(length)
 
     return qcTOc(tc, rep)
 
@@ -101,7 +101,7 @@ def fttcTOtc(distance: int, length: int):
     RETURN
         homSec (HomotopySectionRetraction): TC (x) Rep^* -> TC (x) H(Rep^*)
     """
-    repT = Code.from_complex(RepititionCode(length).complex.dual(), length)
+    repT = Code.from_complex(RepetitionCode(length).complex.dual(), length)
     tc = ToricCode(distance, distance)
 
     return qcTOq(tc, repT)
@@ -196,19 +196,19 @@ def tctriangleTOtcsquare(latticeSize: int):
     return homSec, X, Y
 
 
-def tcsquareTOtctriangle(latticSize: int): 
+def tcsquareTOtctriangle(latticeSize: int): 
     """
     Homotopy section from the square toric code to the triangular toric code, the reverse of tctriangleTOtcsquare
     with zero homotopy.
 
     PARAMETERS
-        latticSize (int): lattice size
+        latticeSize (int): lattice size
     RETURN
         homSec (HomotopySectionRetraction): square -> triangular -> square
         X (Grid): grid of the square toric code
         Y (Grid): grid of the triangular toric code
     """
-    homRet, Y, X = tctriangleTOtcsquare(latticSize)
+    homRet, Y, X = tctriangleTOtcsquare(latticeSize)
 
     retraction = homRet.retraction
     h0 = LaurentRingMorphism.zero(retraction.source.chain(0), retraction.source.chain(1))
@@ -828,7 +828,7 @@ def ftccTOfttc(distance: int):
         ftccTOfttcBlue (ChainMorphism): projection onto the first toric code fault complex
         ftccTOfttcGreen (ChainMorphism): projection onto the second toric code fault complex
     """
-    rep = RepititionCode(2 * distance).complex
+    rep = RepetitionCode(2 * distance).complex
     repId = ChainMorphism.identity(rep)
     repHom = HomotopySectionRetraction.zero(repId, repId)
 
@@ -857,7 +857,7 @@ def memftccTOfttc(distance: int, length: int = None):
     """
     if length is None:
         length = distance
-    rep = RepititionCode(length).complex
+    rep = RepetitionCode(length).complex
     repTId = ChainMorphism.identity(rep).dual()
     repTHom = HomotopySectionRetraction.zero(repTId, repTId)
 

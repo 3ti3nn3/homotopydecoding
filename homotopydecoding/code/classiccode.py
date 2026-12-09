@@ -4,7 +4,7 @@ from ..category.chaincomplex import ChainComplex
 from .codes import Code
 
 
-class RepititionCode(Code):
+class RepetitionCode(Code):
     """
     The repetition code, a classical code with checks between neighbouring bits.
     """
@@ -29,10 +29,10 @@ class RepititionCode(Code):
         RETURN
             repr (str): name and parameters of the code
         """
-        return f"Repitition code [[{self.n}, {self.k}, {self.d}]]"
+        return f"Repetition code [[{self.n}, {self.k}, {self.d}]]"
 
 
-class RepititionDangCode(Code):
+class RepetitionDangCode(Code):
     """
     The repetition code with an additional check on the last bit, which has no logical bits.
     """
@@ -58,10 +58,10 @@ class RepititionDangCode(Code):
         RETURN
             repr (str): name and parameters of the code
         """
-        return f"Dangeling Repitition code [[{self.n}, {self.k}, {self.d}]]"
+        return f"Dangling Repetition code [[{self.n}, {self.k}, {self.d}]]"
 
 
-class RepititionCyclicCode(Code):
+class RepetitionCyclicCode(Code):
     """
     The cyclic repetition code, with an additional check between the last and the first bit.
     """
@@ -86,7 +86,7 @@ class RepititionCyclicCode(Code):
         RETURN
             repr (str): name and parameters of the code
         """
-        return f"Cyclic Repitition code [[{self.n}, {self.k}, {self.d}]]"
+        return f"Cyclic Repetition code [[{self.n}, {self.k}, {self.d}]]"
 
 
 class HammingCode(Code):

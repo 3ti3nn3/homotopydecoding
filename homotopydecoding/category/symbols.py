@@ -1,7 +1,7 @@
 from __future__ import annotations
 import sympy
 from sympy.physics.quantum import TensorProduct
-from .category import *
+from .category import Morphism, Object
 from .. import toolbox
 
 

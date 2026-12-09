@@ -1,11 +1,13 @@
 from .codes import Code, CodeFamily
-from .classiccode import *
+import sympy
+from .classiccode import RepetitionCode, RepetitionCyclicCode
+from ..category.laurentring import LaurentRing, LaurentRingMorphism
+from ..category.chaincomplex import ChainComplex
+from ..category.vectorspacef2 import VectorSpaceF2, VectorSpaceMorphismF2
 import csv
 from pathlib import Path
 from scipy.io import mmread
 from scipy.sparse import csr_matrix
-from ..category.laurentring import *
-from sympy import Matrix, symbols
 
 
 class SurfaceCode(Code):
@@ -20,8 +22,8 @@ class SurfaceCode(Code):
             l1 (int): length of the surface code
             l2 (int): width of the surface code
         """
-        rep1 = RepititionCode(l1).complex
-        rep2 = RepititionCode(l2).complex
+        rep1 = RepetitionCode(l1).complex
+        rep2 = RepetitionCode(l2).complex
         complex = rep1.otimes(rep2.dual())
         super().__init__(complex.chain(1).dimension, 1, l1, 1, complex)
 
@@ -46,8 +48,8 @@ class SurfaceSmoothCode(Code):
             l1 (int): length of the surface code
             l2 (int): width of the surface code
         """
-        rep1 = RepititionCode(l1).complex
-        rep2 = RepititionCode(l2).complex
+        rep1 = RepetitionCode(l1).complex
+        rep2 = RepetitionCode(l2).complex
         complex = rep1.otimes(rep2)
         super().__init__(complex.chain(1).dimension, 0, 0, 1, complex)
 
@@ -72,8 +74,8 @@ class SurfaceRoughCode(Code):
             l1 (int): length of the surface code
             l2 (int): width of the surface code
         """
-        rep1 = RepititionCode(l1).complex
-        rep2 = RepititionCode(l2).complex
+        rep1 = RepetitionCode(l1).complex
+        rep2 = RepetitionCode(l2).complex
         rep1Dual = rep1.dual()
         rep2Dual = rep2.dual()
         complex = rep1Dual.otimes(rep2Dual)
@@ -100,8 +102,8 @@ class ToricCode(Code):
             l1 (int): length of the toric code
             l2 (int): width of the toric code
         """
-        rep1 = RepititionCyclicCode(l1).complex
-        rep2 = RepititionCyclicCode(l2).complex
+        rep1 = RepetitionCyclicCode(l1).complex
+        rep2 = RepetitionCyclicCode(l2).complex
         complex = rep1.otimes(rep2)
         super().__init__(complex.chain(1).dimension, 2, min(l1, l2), 1, complex)
 
